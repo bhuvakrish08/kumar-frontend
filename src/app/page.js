@@ -7,13 +7,13 @@ import ForgotPasswordModal from '@/components/ForgotPasswordModal';
 
 export default function LoginPage() {
   const router = useRouter();
-  const { firebaseUser, userProfile, loading: authLoading, loginWithEmail, registerWithEmail } = useAuth();
+  const { userProfile, loading: authLoading, login, register } = useAuth();
 
   // Mode: 'login' or 'register'
   const [mode, setMode] = useState('login');
 
   // Form State
-  const [loginEmail, setLoginEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [regUsername, setRegUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -28,10 +28,10 @@ export default function LoginPage() {
   // Redirect authenticated users cleanly & preload dashboard bundle
   useEffect(() => {
     router.prefetch('/dashboard');
-    if (!authLoading && firebaseUser && userProfile) {
+    if (!authLoading && userProfile) {
       router.replace('/dashboard');
     }
-  }, [authLoading, firebaseUser, userProfile, router]);
+  }, [authLoading, userProfile, router]);
 
   // Switch between Login and Register modes
   function switchMode(newMode) {
@@ -39,14 +39,14 @@ export default function LoginPage() {
     setError('');
   }
 
-  // Handle Login Submission via Firebase Email/Password Auth
+  // Handle Login Submission via Express JWT / HttpOnly Cookie Auth
   async function handleLogin(e) {
     e.preventDefault();
     if (loading) return;
 
-    const cleanEmail = loginEmail.trim();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      setError('Please sign in with your registered email address.');
+    const cleanIdentifier = username.trim();
+    if (!cleanIdentifier || !password) {
+      setError('Please enter your username/email and password.');
       return;
     }
 
@@ -55,7 +55,7 @@ export default function LoginPage() {
     let isNavigating = false;
 
     try {
-      const profile = await loginWithEmail(cleanEmail, password);
+      const profile = await login(cleanIdentifier, password);
       if (!profile) {
         throw new Error('Unable to load user profile from server.');
       }
@@ -66,7 +66,7 @@ export default function LoginPage() {
       console.error('Login error:', err);
       setError(
         err?.message ||
-        'Incorrect email or password. Please try again.'
+        'Invalid credentials. Please try again.'
       );
     } finally {
       if (!isNavigating) {
@@ -102,7 +102,7 @@ export default function LoginPage() {
     let isNavigating = false;
 
     try {
-      const profile = await registerWithEmail({
+      const profile = await register({
         username: regUsername.trim(),
         email: email.trim(),
         mobile_no: mobileNo.trim(),
@@ -236,19 +236,19 @@ export default function LoginPage() {
         {/* SIGN IN FORM */}
         {mode === 'login' ? (
           <form onSubmit={handleLogin} className="grid" style={{ gap: '16px' }}>
-            {/* Email Address */}
+            {/* Username or Email */}
             <div className="field">
-              <label>Email Address</label>
+              <label>Username or Email</label>
               <input
-                type="email"
-                name="email"
-                autoComplete="email"
-                value={loginEmail}
+                type="text"
+                name="username"
+                autoComplete="username"
+                value={username}
                 onChange={(e) => {
-                  setLoginEmail(e.target.value);
+                  setUsername(e.target.value);
                   if (error) setError('');
                 }}
-                placeholder="Enter your email address"
+                placeholder="Enter your username or email"
                 required
                 autoFocus
                 disabled={loading}

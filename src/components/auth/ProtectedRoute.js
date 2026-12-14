@@ -6,13 +6,13 @@ import { useAuth } from '@/context/AuthContext';
 
 export default function ProtectedRoute({ children, allowedRoles = [] }) {
   const router = useRouter();
-  const { firebaseUser, userProfile, loading, authError } = useAuth();
+  const { userProfile, loading, authError } = useAuth();
 
   useEffect(() => {
-    if (!loading && (!firebaseUser || !userProfile) && !authError) {
+    if (!loading && !userProfile && !authError) {
       router.replace('/');
     }
-  }, [loading, firebaseUser, userProfile, authError, router]);
+  }, [loading, userProfile, authError, router]);
 
   if (loading) {
     return (
@@ -43,7 +43,7 @@ export default function ProtectedRoute({ children, allowedRoles = [] }) {
     );
   }
 
-  if (!firebaseUser || !userProfile) {
+  if (!userProfile) {
     return null;
   }
 
@@ -58,7 +58,7 @@ export default function ProtectedRoute({ children, allowedRoles = [] }) {
             onClick={() => router.replace('/dashboard')}
             className="btn primary w-full"
           >
-            Back to Dashboard
+            Go to Dashboard
           </button>
         </div>
       </main>

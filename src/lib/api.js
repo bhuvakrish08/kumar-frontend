@@ -1,6 +1,3 @@
-import { signOut } from 'firebase/auth';
-import { auth, isFirebaseClientConfigured } from './firebase.js';
-
 function getBaseApiUrl() {
   const envUrl = process.env.NEXT_PUBLIC_API_URL;
   return (envUrl || 'http://localhost:5000').replace(/\/+$/, '').replace(/\/api\/v1$/, '');
@@ -72,15 +69,30 @@ export function getImageUrl(pathOrUrl) {
   return fullUrl;
 }
 
-const signedImageUrlCache = new Map(); // pathOrUrl -> { url, expiresAt }
+// Strict in-memory CSRF token store (never stored in localStorage or sessionStorage)
+let inMemoryCsrfToken = null;
+const signedImageUrlCache = new Map();
 const SIGNED_CACHE_TTL_MS = 10 * 60 * 1000;
+
+export function setCsrfToken(token) {
+  inMemoryCsrfToken = typeof token === 'string' && token.trim() ? token.trim() : null;
+}
+
+export function getCsrfToken() {
+  return inMemoryCsrfToken;
+}
+
+export function clearCsrfToken() {
+  inMemoryCsrfToken = null;
+  signedImageUrlCache.clear();
+}
 
 export async function fetchAuthorizedImageSrc(pathOrUrl) {
   const resolved = getImageUrl(pathOrUrl);
   if (!resolved) return '';
 
-  const needsBearer = resolved.includes('/api/v1/upload/files/');
-  if (!needsBearer) {
+  const needsAuth = resolved.includes('/api/v1/upload/files/');
+  if (!needsAuth) {
     return resolved;
   }
 
@@ -92,9 +104,10 @@ export async function fetchAuthorizedImageSrc(pathOrUrl) {
   const separator = resolved.includes('?') ? '&' : '?';
   const signedEndpoint = `${resolved}${separator}signed=true`;
 
-  const token = await getValidFirebaseToken(false);
-  const headers = token ? { Authorization: `Bearer ${token}` } : {};
-  const res = await fetch(signedEndpoint, { headers, cache: 'no-store' });
+  const res = await fetch(signedEndpoint, {
+    credentials: 'include',
+    cache: 'no-store'
+  });
   if (!res.ok) {
     return '';
   }
@@ -109,23 +122,18 @@ export async function fetchAuthorizedImageSrc(pathOrUrl) {
   }
 
   const blob = await res.blob();
-  const objectUrl = URL.createObjectURL(blob);
-  return objectUrl;
+  return URL.createObjectURL(blob);
 }
 
 let isRedirectingToLogin = false;
+let inFlightRefreshPromise = null;
 
-async function handleUnauthorizedSession(skipRedirect = false) {
+function handleUnauthorizedSession(skipRedirect = false) {
+  clearCsrfToken();
   if (typeof window === 'undefined') {
-    throw new Error('Unauthorized');
-  }
-
-  if (auth && auth.currentUser) {
-    try {
-      await signOut(auth);
-    } catch {
-      // Ignore signOut error
-    }
+    const err = new Error('Unauthorized');
+    err.status = 401;
+    throw err;
   }
 
   if (
@@ -137,20 +145,46 @@ async function handleUnauthorizedSession(skipRedirect = false) {
     isRedirectingToLogin = true;
     window.location.href = '/';
   }
-  throw new Error('Unauthorized');
+  const err = new Error('Unauthorized');
+  err.status = 401;
+  throw err;
 }
 
-export async function getValidFirebaseToken(forceRefresh = false) {
-  if (!isFirebaseClientConfigured() || !auth) {
-    return null;
+export async function refreshAuthSession() {
+  if (inFlightRefreshPromise) {
+    return inFlightRefreshPromise;
   }
-  if (typeof auth.authStateReady === 'function') {
-    await auth.authStateReady();
-  }
-  if (!auth.currentUser) {
-    return null;
-  }
-  return auth.currentUser.getIdToken(forceRefresh);
+
+  inFlightRefreshPromise = (async () => {
+    try {
+      const refreshUrl = resolveApiUrl('/auth/refresh');
+      const res = await fetch(refreshUrl, {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          ...(inMemoryCsrfToken ? { 'X-CSRF-Token': inMemoryCsrfToken } : {})
+        }
+      });
+      if (!res.ok) {
+        clearCsrfToken();
+        return null;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (data?.csrfToken) {
+        setCsrfToken(data.csrfToken);
+      }
+      return data?.user || null;
+    } catch {
+      return null;
+    } finally {
+      inFlightRefreshPromise = null;
+    }
+  })();
+
+  return inFlightRefreshPromise;
 }
 
 async function parseErrorResponse(response) {
@@ -178,33 +212,46 @@ async function parseErrorResponse(response) {
   return { err, data };
 }
 
-async function executeAuthenticatedFetch(url, options = {}, { retried = false } = {}) {
+function isNonRefreshableAuthEndpoint(url) {
+  return (
+    url.includes('/api/v1/auth/login') ||
+    url.includes('/api/v1/auth/register') ||
+    url.includes('/api/v1/auth/refresh') ||
+    url.includes('/api/v1/auth/logout') ||
+    url.includes('/api/v1/auth/forgot-password') ||
+    url.includes('/api/v1/auth/verify-otp') ||
+    url.includes('/api/v1/auth/reset-password')
+  );
+}
+
+async function executeCookieFetch(url, options = {}, { retried = false } = {}) {
   const {
-    skipAuth = false,
     skipAuthRedirect = false,
+    skipRefresh = false,
     headers: customHeaders = {},
     isMultipart = false,
     ...fetchRest
   } = options;
 
+  const method = String(fetchRest.method || 'GET').toUpperCase();
   const headers = { ...customHeaders };
   if (!isMultipart && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
-
-  if (!skipAuth) {
-    const token = await getValidFirebaseToken(retried);
-    if (!token) {
-      await handleUnauthorizedSession(skipAuthRedirect);
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    headers['X-Requested-With'] = headers['X-Requested-With'] || 'XMLHttpRequest';
+    if (inMemoryCsrfToken && !headers['X-CSRF-Token']) {
+      headers['X-CSRF-Token'] = inMemoryCsrfToken;
     }
-    headers.Authorization = `Bearer ${token}`;
   }
 
   let response;
   try {
     response = await fetch(url, {
       ...fetchRest,
+      method,
       headers,
+      credentials: 'include',
       cache: fetchRest.cache || 'no-store'
     });
   } catch (networkErr) {
@@ -214,11 +261,17 @@ async function executeAuthenticatedFetch(url, options = {}, { retried = false } 
     throw err;
   }
 
-  if (response.status === 401 && !skipAuth) {
-    if (!retried) {
-      return executeAuthenticatedFetch(url, options, { retried: true });
+  const canRefresh = !skipRefresh && !retried && !isNonRefreshableAuthEndpoint(url);
+  if (response.status === 401 && canRefresh) {
+    const refreshedUser = await refreshAuthSession();
+    if (refreshedUser) {
+      return executeCookieFetch(url, options, { retried: true });
     }
-    await handleUnauthorizedSession(skipAuthRedirect);
+    handleUnauthorizedSession(skipAuthRedirect);
+  }
+
+  if (response.status === 401 && !isNonRefreshableAuthEndpoint(url)) {
+    handleUnauthorizedSession(skipAuthRedirect);
   }
 
   return response;
@@ -226,7 +279,7 @@ async function executeAuthenticatedFetch(url, options = {}, { retried = false } 
 
 export async function apiFetch(endpoint, options = {}) {
   const url = resolveApiUrl(endpoint);
-  const response = await executeAuthenticatedFetch(url, options);
+  const response = await executeCookieFetch(url, options);
 
   if (!response.ok) {
     const { err } = await parseErrorResponse(response);
@@ -238,7 +291,11 @@ export async function apiFetch(endpoint, options = {}) {
   const text = await response.text();
   if (!text) return {};
   try {
-    return JSON.parse(text);
+    const parsed = JSON.parse(text);
+    if (parsed?.csrfToken) {
+      setCsrfToken(parsed.csrfToken);
+    }
+    return parsed;
   } catch {
     return {};
   }
@@ -246,7 +303,7 @@ export async function apiFetch(endpoint, options = {}) {
 
 export async function apiStreamFetch(endpoint, options = {}, onProgress = null) {
   const url = resolveApiUrl(endpoint);
-  const response = await executeAuthenticatedFetch(url, {
+  const response = await executeCookieFetch(url, {
     ...options,
     headers: {
       Accept: 'text/event-stream, application/json',
@@ -261,8 +318,7 @@ export async function apiStreamFetch(endpoint, options = {}, onProgress = null) 
 
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.includes('text/event-stream') || !response.body) {
-    const data = await response.json().catch(() => ({}));
-    return data;
+    return response.json().catch(() => ({}));
   }
 
   const reader = response.body.getReader();
@@ -312,7 +368,7 @@ export async function apiUploadFile(file) {
   const formData = new FormData();
   formData.append('file', file);
 
-  const response = await executeAuthenticatedFetch(url, {
+  const response = await executeCookieFetch(url, {
     method: 'POST',
     body: formData,
     isMultipart: true
