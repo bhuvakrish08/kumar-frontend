@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import ForgotPasswordModal from '@/components/ForgotPasswordModal';
@@ -24,6 +24,11 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
 
+  // Preload /dashboard route bundle in background for instant post-login transition
+  useEffect(() => {
+    router.prefetch('/dashboard');
+  }, [router]);
+
   // Switch between Login and Register modes
   function switchMode(newMode) {
     setMode(newMode);
@@ -37,6 +42,7 @@ export default function LoginPage() {
 
     setLoading(true);
     setError('');
+    let isNavigating = false;
 
     try {
       const data = await apiFetch('/auth/login', {
@@ -52,8 +58,8 @@ export default function LoginPage() {
         throw new Error('Invalid login response from server.');
       }
 
-      // Hard navigation to dashboard ensures clean browser cookie transmission in live
-      window.location.href = '/dashboard';
+      isNavigating = true;
+      router.replace('/dashboard');
 
     } catch (err) {
       console.error('Login error:', err);
@@ -62,7 +68,9 @@ export default function LoginPage() {
         'Incorrect username or password. Please try again.'
       );
     } finally {
-      setLoading(false);
+      if (!isNavigating) {
+        setLoading(false);
+      }
     }
   }
 
@@ -90,6 +98,7 @@ export default function LoginPage() {
 
     setLoading(true);
     setError('');
+    let isNavigating = false;
 
     try {
       const data = await apiFetch('/auth/register', {
@@ -108,8 +117,8 @@ export default function LoginPage() {
         throw new Error('Registration failed. Invalid response from server.');
       }
 
-      // Automatically logged in via HTTP-only cookie, redirect to dashboard
-      window.location.href = '/dashboard';
+      isNavigating = true;
+      router.replace('/dashboard');
 
     } catch (err) {
       console.error('Registration error:', err);
@@ -118,7 +127,9 @@ export default function LoginPage() {
         'Registration failed. Please check your information and try again.'
       );
     } finally {
-      setLoading(false);
+      if (!isNavigating) {
+        setLoading(false);
+      }
     }
   }
 

@@ -1,12 +1,9 @@
 function getBaseApiUrl() {
   const envUrl = process.env.NEXT_PUBLIC_API_URL;
   if (typeof window !== 'undefined') {
-    const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-    // If in live browser and NEXT_PUBLIC_API_URL is missing or still points to localhost,
-    // use relative path so Next.js rewrites proxy the request same-origin to the backend!
-    if (!isLocalhost && (!envUrl || envUrl.includes('localhost') || envUrl.includes('127.0.0.1'))) {
-      return '';
-    }
+    // Route all browser API calls same-origin through Next.js (/api/...) so HttpOnly
+    // session cookies remain strictly first-party and are not blocked across domains.
+    return '';
   }
   return (envUrl || 'http://localhost:5000').replace(/\/+$/, '');
 }
@@ -42,11 +39,24 @@ export function getImageUrl(pathOrUrl) {
   if (!pathOrUrl) return '';
 
   let cleanPath = pathOrUrl;
+  // Convert gs://bucket/path or raw Firebase Storage object paths to authenticated backend proxy path
+  if (cleanPath.startsWith('gs://')) {
+    const withoutScheme = cleanPath.replace(/^gs:\/\/[^/]+\//, '');
+    cleanPath = `/api/v1/upload/files/${encodeURIComponent(withoutScheme)}`;
+  } else if (cleanPath.startsWith('users/') && !cleanPath.startsWith('/')) {
+    cleanPath = `/api/v1/upload/files/${encodeURIComponent(cleanPath)}`;
+  }
+
   // If stored in DB with http://localhost:5000/uploads/... or http://127.0.0.1:5000/uploads/...
   // strip the domain prefix so it uses the active API_BASE_URL or relative HTTPS path
   if (cleanPath.startsWith('http://localhost:5000') || cleanPath.startsWith('https://localhost:5000') ||
       cleanPath.startsWith('http://127.0.0.1:5000') || cleanPath.startsWith('https://127.0.0.1:5000')) {
     cleanPath = cleanPath.replace(/^https?:\/\/(localhost|127\.0\.0\.1):5000/, '');
+  }
+
+  const configuredBackend = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/+$/, '').replace(/\/api\/v1$/, '');
+  if (configuredBackend && cleanPath.startsWith(`${configuredBackend}/`)) {
+    cleanPath = cleanPath.slice(configuredBackend.length);
   }
 
   if (cleanPath.startsWith('http://') || cleanPath.startsWith('https://')) {
@@ -68,6 +78,22 @@ export function getImageUrl(pathOrUrl) {
   return fullUrl;
 }
 
+let isRedirectingToLogin = false;
+
+function handleUnauthorizedRedirect() {
+  if (
+    typeof window !== 'undefined' &&
+    window.location.pathname !== '/' &&
+    window.location.pathname !== '/login'
+  ) {
+    if (!isRedirectingToLogin) {
+      isRedirectingToLogin = true;
+      window.location.href = '/';
+    }
+    throw new Error('Unauthorized');
+  }
+}
+
 export async function apiFetch(endpoint, options = {}) {
   const url = resolveApiUrl(endpoint);
 
@@ -83,14 +109,12 @@ export async function apiFetch(endpoint, options = {}) {
     credentials: 'include'
   });
 
-  if (
-    response.status === 401 &&
-    typeof window !== 'undefined' &&
-    window.location.pathname !== '/' &&
-    window.location.pathname !== '/login'
-  ) {
-    window.location.href = '/';
-    throw new Error('Unauthorized');
+  if (response.status === 401) {
+    handleUnauthorizedRedirect();
+  }
+
+  if (response.ok && (endpoint.includes('/auth/login') || endpoint.includes('/auth/register'))) {
+    isRedirectingToLogin = false;
   }
 
   let data = {};
@@ -129,14 +153,8 @@ export async function apiStreamFetch(endpoint, options = {}, onProgress = null) 
     credentials: 'include'
   });
 
-  if (
-    response.status === 401 &&
-    typeof window !== 'undefined' &&
-    window.location.pathname !== '/' &&
-    window.location.pathname !== '/login'
-  ) {
-    window.location.href = '/';
-    throw new Error('Unauthorized');
+  if (response.status === 401) {
+    handleUnauthorizedRedirect();
   }
 
   const contentType = response.headers.get('content-type') || '';
