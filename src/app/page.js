@@ -13,7 +13,7 @@ export default function LoginPage() {
   const [mode, setMode] = useState('login');
 
   // Form State
-  const [username, setUsername] = useState('');
+  const [loginEmail, setLoginEmail] = useState('');
   const [password, setPassword] = useState('');
   const [regUsername, setRegUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -44,7 +44,7 @@ export default function LoginPage() {
     e.preventDefault();
     if (loading) return;
 
-    const cleanEmail = username.trim();
+    const cleanEmail = loginEmail.trim();
     if (!cleanEmail || !cleanEmail.includes('@')) {
       setError('Please sign in with your registered email address.');
       return;
@@ -243,9 +243,9 @@ export default function LoginPage() {
                 type="email"
                 name="email"
                 autoComplete="email"
-                value={username}
+                value={loginEmail}
                 onChange={(e) => {
-                  setUsername(e.target.value);
+                  setLoginEmail(e.target.value);
                   if (error) setError('');
                 }}
                 placeholder="Enter your email address"
