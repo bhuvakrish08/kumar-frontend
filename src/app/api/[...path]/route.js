@@ -2,7 +2,10 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function getBackendBaseUrl() {
-  const raw = process.env.BACKEND_API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+  const raw =
+    process.env.BACKEND_API_URL ||
+    process.env.NEXT_PUBLIC_API_URL ||
+    (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:5000');
   return raw.replace(/\/+$/, '').replace(/\/api\/v1$/, '');
 }
 
@@ -15,19 +18,26 @@ function getSetCookieHeaders(headers) {
 }
 
 function rewriteCookieForClientOrigin(rawCookie, isHttpsClient) {
-  // Always drop upstream Domain if present so the cookie stays first-party on the Next.js host
-  let adjusted = String(rawCookie || '').replace(/;\s*domain=[^;]+/gi, '');
+  // Drop upstream Domain and normalize SameSite=None -> SameSite=Lax so session cookies
+  // act strictly first-party on the Next.js host across all browsers.
+  let adjusted = String(rawCookie || '')
+    .replace(/;\s*domain=[^;]+/gi, '')
+    .replace(/;\s*samesite=none\b/gi, '; SameSite=Lax');
   if (!isHttpsClient) {
-    // Plain HTTP local dev (http://localhost:3000 / http://127.0.0.1:3000) cannot keep Secure/SameSite=None cookies across browsers
-    adjusted = adjusted
-      .replace(/;\s*secure\b/gi, '')
-      .replace(/;\s*samesite=none\b/gi, '; SameSite=Lax');
+    // Plain HTTP local dev (http://localhost:3000 / http://127.0.0.1:3000) cannot keep Secure cookies
+    adjusted = adjusted.replace(/;\s*secure\b/gi, '');
   }
   return adjusted;
 }
 
 async function proxyRequest(request) {
   const backendBase = getBackendBaseUrl();
+  if (!backendBase || backendBase.includes('REPLACE_WITH_CLOUD_RUN_BACKEND_URL')) {
+    return Response.json(
+      { error: 'Frontend API proxy misconfigured: BACKEND_API_URL / NEXT_PUBLIC_API_URL is missing.' },
+      { status: 500 }
+    );
+  }
   const targetUrl = `${backendBase}${request.nextUrl.pathname}${request.nextUrl.search}`;
 
   const forwardHeaders = new Headers();
@@ -51,7 +61,9 @@ async function proxyRequest(request) {
   const fetchOptions = {
     method: request.method,
     headers: forwardHeaders,
-    redirect: 'manual'
+    redirect: 'manual',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(60000)
   };
 
   if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -65,6 +77,7 @@ async function proxyRequest(request) {
   try {
     upstreamRes = await fetch(targetUrl, fetchOptions);
   } catch (err) {
+    console.error('[API Proxy] Upstream fetch failed:', targetUrl, err?.message || err);
     return Response.json(
       { error: `Backend proxy error: ${err.message}` },
       { status: 502 }
@@ -73,10 +86,12 @@ async function proxyRequest(request) {
 
   const resHeaders = new Headers();
   const skipResponseHeaders = new Set([
+    'cache-control',
     'connection',
     'content-encoding',
     'content-length',
     'keep-alive',
+    'pragma',
     'set-cookie',
     'transfer-encoding'
   ]);
@@ -86,6 +101,10 @@ async function proxyRequest(request) {
       resHeaders.set(key, value);
     }
   });
+
+  // Prevent CDN or browser caching of authenticated responses / 401 states
+  resHeaders.set('cache-control', 'no-store, no-cache, must-revalidate, private');
+  resHeaders.set('pragma', 'no-cache');
 
   const forwardedProto = (request.headers.get('x-forwarded-proto') || '')
     .split(',')[0]

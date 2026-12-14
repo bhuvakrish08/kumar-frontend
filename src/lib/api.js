@@ -106,7 +106,8 @@ export async function apiFetch(endpoint, options = {}) {
   const response = await fetch(url, {
     ...options,
     headers: defaultHeaders,
-    credentials: 'include'
+    credentials: 'include',
+    cache: options.cache || 'no-store'
   });
 
   if (response.status === 401) {
@@ -117,18 +118,26 @@ export async function apiFetch(endpoint, options = {}) {
     isRedirectingToLogin = false;
   }
 
+  const contentType = response.headers.get('content-type') || '';
   let data = {};
+  let rawText = '';
   try {
-    data = await response.json();
+    rawText = await response.text();
+    if (rawText && (contentType.includes('application/json') || rawText.trim().startsWith('{') || rawText.trim().startsWith('['))) {
+      data = JSON.parse(rawText);
+    }
   } catch {
     data = {};
   }
 
   if (!response.ok) {
+    const snippet = rawText
+      ? rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180)
+      : '';
     throw new Error(
       data?.error ||
       data?.message ||
-      `Request failed with status ${response.status}`
+      (snippet ? `HTTP ${response.status}: ${snippet}` : `Request failed with status ${response.status}`)
     );
   }
 
@@ -159,7 +168,12 @@ export async function apiStreamFetch(endpoint, options = {}, onProgress = null) 
 
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.includes('text/event-stream') || !response.body) {
-    const data = await response.json();
+    let data = {};
+    try {
+      data = await response.json();
+    } catch {
+      data = {};
+    }
     if (!response.ok) {
       throw new Error(data?.error || data?.message || `Request failed with status ${response.status}`);
     }
@@ -224,6 +238,10 @@ export async function apiUploadFile(file) {
     body: formData,
     credentials: 'include'
   });
+
+  if (response.status === 401) {
+    handleUnauthorizedRedirect();
+  }
 
   let data = {};
   try {
