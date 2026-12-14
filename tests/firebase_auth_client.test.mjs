@@ -91,9 +91,102 @@ function runFrontendAuthChecks() {
 
   // 10. Obsolete cookie proxy removed
   assert(!fs.existsSync(path.join(frontendRoot, 'src/app/api/[...path]/route.js')), 'Obsolete session-cookie BFF proxy route.js must be removed');
-  console.log('  ✅ [10/10] Obsolete session-cookie proxy verified removed.');
+  console.log('  ✅ [10/14] Obsolete session-cookie proxy verified removed.');
+}
 
-  console.log('\n🎉 ALL 10 FRONTEND FIREBASE AUTHENTICATION CHECKS PASSED!');
+async function runFrontendRuntimeChecks() {
+  process.env.NEXT_PUBLIC_API_URL = 'https://kumar-backend-820425633351.europe-west1.run.app/';
+  const { resolveApiUrl, getImageUrl, apiFetch, getValidFirebaseToken } = await import('../src/lib/api.js');
+
+  // 11. Runtime URL resolution & HTTPS upgrade under HTTPS window
+  const origWindow = globalThis.window;
+  try {
+    globalThis.window = { location: { protocol: 'https:', pathname: '/dashboard', href: '' } };
+    assert.strictEqual(
+      resolveApiUrl('/auth/me'),
+      'https://kumar-backend-820425633351.europe-west1.run.app/api/v1/auth/me'
+    );
+    assert.strictEqual(
+      resolveApiUrl('/api/v1/contacts'),
+      'https://kumar-backend-820425633351.europe-west1.run.app/api/v1/contacts'
+    );
+    assert.strictEqual(resolveApiUrl('http://api.example.com/ping'), 'https://api.example.com/ping');
+    assert.strictEqual(resolveApiUrl('http://localhost:5000/health'), 'http://localhost:5000/health');
+
+    assert.strictEqual(
+      getImageUrl('gs://dossier-293fc.firebasestorage.app/users/10012/photo.png'),
+      'https://kumar-backend-820425633351.europe-west1.run.app/api/v1/upload/files/users%2F10012%2Fphoto.png'
+    );
+    assert.strictEqual(
+      getImageUrl('http://localhost:5000/api/v1/upload/files/x.jpg'),
+      'https://kumar-backend-820425633351.europe-west1.run.app/api/v1/upload/files/x.jpg'
+    );
+  } finally {
+    globalThis.window = origWindow;
+  }
+  console.log('  ✅ [11/14] Runtime resolveApiUrl & getImageUrl normalization verified.');
+
+  // 12. Runtime unauthenticated token guard (no fetch sent, throws Unauthorized)
+  const origFetch = globalThis.fetch;
+  let fetchCalled = 0;
+  try {
+    const token = await getValidFirebaseToken();
+    assert.strictEqual(token, null);
+
+    globalThis.fetch = async () => {
+      fetchCalled++;
+      return { ok: true, status: 200, headers: new Headers(), text: async () => '{}' };
+    };
+    await assert.rejects(
+      () => apiFetch('/auth/me', { skipAuthRedirect: true }),
+      (err) => err.message === 'Unauthorized'
+    );
+    assert.strictEqual(fetchCalled, 0, 'Unauthenticated apiFetch must reject before calling fetch');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+  console.log('  ✅ [12/14] Runtime unauthenticated apiFetch fails closed without network request.');
+
+  // 13. Runtime 403 error propagation (no retry) & JSON payload parsing
+  let calls403 = 0;
+  try {
+    globalThis.fetch = async (url, opts) => {
+      calls403++;
+      assert.strictEqual(opts.cache, 'no-store');
+      return new Response(JSON.stringify({ error: 'Forbidden: User account is disabled' }), {
+        status: 403,
+        headers: { 'content-type': 'application/json' }
+      });
+    };
+    await assert.rejects(
+      () => apiFetch('/health', { skipAuth: true }),
+      (err) => err.status === 403 && err.message === 'Forbidden: User account is disabled'
+    );
+    assert.strictEqual(calls403, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+  console.log('  ✅ [13/14] Runtime HTTP 403 error extraction without retry verified.');
+
+  // 14. Runtime network-unavailable error mapping
+  try {
+    globalThis.fetch = async () => {
+      throw new TypeError('Failed to fetch');
+    };
+    await assert.rejects(
+      () => apiFetch('/health', { skipAuth: true }),
+      (err) => err.status === 0 && err.message.includes('Unable to reach Dossier backend service')
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+  console.log('  ✅ [14/14] Runtime network-failure error handling verified.');
+
+  console.log('\n🎉 ALL 14 FRONTEND FIREBASE AUTHENTICATION CHECKS PASSED!');
 }
 
 runFrontendAuthChecks();
+runFrontendRuntimeChecks().catch((err) => {
+  console.error('❌ Frontend runtime test failure:', err);
+  process.exit(1);
+});

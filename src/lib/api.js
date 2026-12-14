@@ -1,5 +1,5 @@
 import { signOut } from 'firebase/auth';
-import { auth, isFirebaseClientConfigured } from './firebase';
+import { auth, isFirebaseClientConfigured } from './firebase.js';
 
 function getBaseApiUrl() {
   const envUrl = process.env.NEXT_PUBLIC_API_URL;
