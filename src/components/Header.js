@@ -1,19 +1,20 @@
 'use client';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { apiFetch } from '@/lib/api';
+import { useAuth } from '@/context/AuthContext';
 
 export default function Header() {
   const router = useRouter();
+  const { logout } = useAuth();
 
   async function handleLogout(e) {
     e.preventDefault();
     try {
-      await apiFetch('/auth/logout', { method: 'POST' });
+      await logout();
     } catch (err) {
       console.warn('Logout warning:', err.message);
     } finally {
-      window.location.href = '/';
+      router.replace('/');
     }
   }
 

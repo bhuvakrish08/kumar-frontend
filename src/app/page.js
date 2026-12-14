@@ -2,11 +2,12 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { apiFetch } from '@/lib/api';
+import { useAuth } from '@/context/AuthContext';
 import ForgotPasswordModal from '@/components/ForgotPasswordModal';
 
 export default function LoginPage() {
   const router = useRouter();
+  const { firebaseUser, userProfile, loading: authLoading, loginWithEmail, registerWithEmail } = useAuth();
 
   // Mode: 'login' or 'register'
   const [mode, setMode] = useState('login');
@@ -24,10 +25,13 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
 
-  // Preload /dashboard route bundle in background for instant post-login transition
+  // Redirect authenticated users cleanly & preload dashboard bundle
   useEffect(() => {
     router.prefetch('/dashboard');
-  }, [router]);
+    if (!authLoading && firebaseUser && userProfile) {
+      router.replace('/dashboard');
+    }
+  }, [authLoading, firebaseUser, userProfile, router]);
 
   // Switch between Login and Register modes
   function switchMode(newMode) {
@@ -35,37 +39,34 @@ export default function LoginPage() {
     setError('');
   }
 
-  // Handle Login Submission
+  // Handle Login Submission via Firebase Email/Password Auth
   async function handleLogin(e) {
     e.preventDefault();
     if (loading) return;
+
+    const cleanEmail = username.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setError('Please sign in with your registered email address.');
+      return;
+    }
 
     setLoading(true);
     setError('');
     let isNavigating = false;
 
     try {
-      const data = await apiFetch('/auth/login', {
-        method: 'POST',
-        credentials: 'include',
-        body: JSON.stringify({
-          username: username.trim(),
-          password: password,
-        }),
-      });
-
-      if (!data || !data.user) {
-        throw new Error('Invalid login response from server.');
+      const profile = await loginWithEmail(cleanEmail, password);
+      if (!profile) {
+        throw new Error('Unable to load user profile from server.');
       }
 
       isNavigating = true;
       router.replace('/dashboard');
-
     } catch (err) {
       console.error('Login error:', err);
       setError(
         err?.message ||
-        'Incorrect username or password. Please try again.'
+        'Incorrect email or password. Please try again.'
       );
     } finally {
       if (!isNavigating) {
@@ -74,7 +75,7 @@ export default function LoginPage() {
     }
   }
 
-  // Handle Register Submission
+  // Handle Register Submission via Firebase Auth + Backend Firestore Profile Onboarding
   async function handleRegister(e) {
     e.preventDefault();
     if (loading) return;
@@ -101,25 +102,20 @@ export default function LoginPage() {
     let isNavigating = false;
 
     try {
-      const data = await apiFetch('/auth/register', {
-        method: 'POST',
-        credentials: 'include',
-        body: JSON.stringify({
-          username: regUsername.trim(),
-          email: email.trim(),
-          mobile_no: mobileNo.trim(),
-          password: password,
-          name: regUsername.trim(),
-        }),
+      const profile = await registerWithEmail({
+        username: regUsername.trim(),
+        email: email.trim(),
+        mobile_no: mobileNo.trim(),
+        password,
+        name: regUsername.trim(),
       });
 
-      if (!data || !data.user) {
+      if (!profile) {
         throw new Error('Registration failed. Invalid response from server.');
       }
 
       isNavigating = true;
       router.replace('/dashboard');
-
     } catch (err) {
       console.error('Registration error:', err);
       setError(
@@ -240,19 +236,19 @@ export default function LoginPage() {
         {/* SIGN IN FORM */}
         {mode === 'login' ? (
           <form onSubmit={handleLogin} className="grid" style={{ gap: '16px' }}>
-            {/* Username / Email */}
+            {/* Email Address */}
             <div className="field">
-              <label>Username or Email</label>
+              <label>Email Address</label>
               <input
-                type="text"
-                name="username"
-                autoComplete="username"
+                type="email"
+                name="email"
+                autoComplete="email"
                 value={username}
                 onChange={(e) => {
                   setUsername(e.target.value);
                   if (error) setError('');
                 }}
-                placeholder="Enter your username or email"
+                placeholder="Enter your email address"
                 required
                 autoFocus
                 disabled={loading}

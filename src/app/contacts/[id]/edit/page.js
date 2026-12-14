@@ -3,23 +3,26 @@ import { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
 import Header from '@/components/Header';
 import ContactForm from '@/components/ContactForm';
+import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import { apiFetch } from '@/lib/api';
+import { useAuth } from '@/context/AuthContext';
 
-export default function EditContactPage() {
+function EditContactContent() {
   const params = useParams();
   const id = params.id;
+  const { userProfile } = useAuth();
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!id) return;
+    if (!id || !userProfile) return;
     apiFetch(`/contacts/${id}`)
       .then(res => setData(res))
       .catch(err => setError(err.message || 'Failed to load contact'))
       .finally(() => setLoading(false));
-  }, [id]);
+  }, [id, userProfile]);
 
   if (loading) {
     return (
@@ -54,5 +57,13 @@ export default function EditContactPage() {
       </div>
       <ContactForm contact={data.contact} sources={data.sources} />
     </main>
+  );
+}
+
+export default function EditContactPage() {
+  return (
+    <ProtectedRoute>
+      <EditContactContent />
+    </ProtectedRoute>
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { apiFetch, apiUploadFile, getImageUrl } from '@/lib/api';
+import { apiFetch, apiUploadFile, fetchAuthorizedImageSrc, getImageUrl } from '@/lib/api';
 
 function dateValue(v) {
   if (!v) return '';
@@ -14,6 +14,7 @@ export default function ContactForm({ contact, sources = [] }) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
   const [photoUrl, setPhotoUrl] = useState(contact?.photo_url || '');
+  const [resolvedPreviewUrl, setResolvedPreviewUrl] = useState('');
 
   // "How I Know This Person" state
   const [userContacts, setUserContacts] = useState([]);
@@ -76,7 +77,23 @@ export default function ContactForm({ contact, sources = [] }) {
     }
   }
 
-  const fullPhotoUrl = getImageUrl(photoUrl);
+  useEffect(() => {
+    let active = true;
+    if (!photoUrl) {
+      setResolvedPreviewUrl('');
+      return () => { active = false; };
+    }
+    fetchAuthorizedImageSrc(photoUrl)
+      .then((src) => {
+        if (active) setResolvedPreviewUrl(src || getImageUrl(photoUrl));
+      })
+      .catch(() => {
+        if (active) setResolvedPreviewUrl(getImageUrl(photoUrl));
+      });
+    return () => { active = false; };
+  }, [photoUrl]);
+
+  const fullPhotoUrl = resolvedPreviewUrl || getImageUrl(photoUrl);
 
   return (
     <form className="grid" onSubmit={submit} style={{ gap: '24px' }}>

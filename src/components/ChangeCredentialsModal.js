@@ -1,8 +1,10 @@
 'use client';
 import { useState } from 'react';
-import { apiFetch } from '@/lib/api';
+import { useAuth } from '@/context/AuthContext';
 
 export default function ChangeCredentialsModal({ isOpen, onClose }) {
+  const { updateUserPassword } = useAuth();
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [saving, setSaving] = useState(false);
@@ -15,6 +17,11 @@ export default function ChangeCredentialsModal({ isOpen, onClose }) {
     e.preventDefault();
     setError('');
     setSuccess('');
+
+    if (!currentPassword) {
+      setError('Please enter your current password.');
+      return;
+    }
 
     if (!newPassword || newPassword.trim().length < 10) {
       setError('Password must be at least 10 characters long.');
@@ -29,14 +36,10 @@ export default function ChangeCredentialsModal({ isOpen, onClose }) {
     setSaving(true);
 
     try {
-      const res = await apiFetch('/auth/change-credentials', {
-        method: 'PUT',
-        body: JSON.stringify({
-          newPassword: newPassword.trim()
-        })
-      });
+      await updateUserPassword(currentPassword, newPassword.trim());
 
       setSuccess('✅ Password updated successfully!');
+      setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
 
@@ -110,15 +113,37 @@ export default function ChangeCredentialsModal({ isOpen, onClose }) {
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div className="field">
             <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, letterSpacing: '0.05em', color: '#475569', marginBottom: '6px', textTransform: 'uppercase' }}>
+              CURRENT PASSWORD <span style={{ color: '#dc2626' }}>*</span>
+            </label>
+            <input
+              type="password"
+              value={currentPassword}
+              onChange={e => setCurrentPassword(e.target.value)}
+              placeholder="Enter current password"
+              required
+              autoFocus
+              style={{
+                width: '100%',
+                padding: '10px 14px',
+                borderRadius: '8px',
+                border: '1px solid #cbd5e1',
+                fontSize: '0.95rem',
+                outline: 'none',
+                boxSizing: 'border-box'
+              }}
+            />
+          </div>
+
+          <div className="field">
+            <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, letterSpacing: '0.05em', color: '#475569', marginBottom: '6px', textTransform: 'uppercase' }}>
               NEW PASSWORD <span style={{ color: '#dc2626' }}>*</span>
             </label>
             <input
               type="password"
               value={newPassword}
               onChange={e => setNewPassword(e.target.value)}
-              placeholder="Enter new password"
+              placeholder="Enter new password (10+ characters)"
               required
-              autoFocus
               style={{
                 width: '100%',
                 padding: '10px 14px',

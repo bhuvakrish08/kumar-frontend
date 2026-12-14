@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { getImageUrl } from '@/lib/api';
+import { useState, useEffect } from 'react';
+import { fetchAuthorizedImageSrc } from '@/lib/api';
 
 const AVATAR_PALETTES = [
   { bg: 'bg-indigo-100', text: 'text-indigo-700', border: 'border-indigo-200' },
@@ -40,6 +40,24 @@ export default function PersonAvatar({
   showPresence = false
 }) {
   const [imageError, setImageError] = useState(false);
+  const [resolvedPhoto, setResolvedPhoto] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setImageError(false);
+    if (!photoUrl) {
+      setResolvedPhoto('');
+      return () => { active = false; };
+    }
+    fetchAuthorizedImageSrc(photoUrl)
+      .then((src) => {
+        if (active) setResolvedPhoto(src || '');
+      })
+      .catch(() => {
+        if (active) setImageError(true);
+      });
+    return () => { active = false; };
+  }, [photoUrl]);
 
   const sizeClasses = {
     xs: 'w-6 h-6 text-[10px]',
@@ -52,11 +70,10 @@ export default function PersonAvatar({
 
   const palette = getPalette(name);
   const initials = getInitials(name);
-  const resolvedPhoto = photoUrl && !imageError ? getImageUrl(photoUrl) : '';
 
   return (
     <div className={`relative inline-block shrink-0 ${className}`}>
-      {resolvedPhoto ? (
+      {resolvedPhoto && !imageError ? (
         <img
           src={resolvedPhoto}
           alt={name || 'Contact'}

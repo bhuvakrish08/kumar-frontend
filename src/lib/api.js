@@ -1,11 +1,9 @@
+import { signOut } from 'firebase/auth';
+import { auth, isFirebaseClientConfigured } from './firebase';
+
 function getBaseApiUrl() {
   const envUrl = process.env.NEXT_PUBLIC_API_URL;
-  if (typeof window !== 'undefined') {
-    // Route all browser API calls same-origin through Next.js (/api/...) so HttpOnly
-    // session cookies remain strictly first-party and are not blocked across domains.
-    return '';
-  }
-  return (envUrl || 'http://localhost:5000').replace(/\/+$/, '');
+  return (envUrl || 'http://localhost:5000').replace(/\/+$/, '').replace(/\/api\/v1$/, '');
 }
 
 export function resolveApiUrl(endpoint) {
@@ -15,20 +13,17 @@ export function resolveApiUrl(endpoint) {
   } else {
     const base = getBaseApiUrl();
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
-
-    if (!base) {
-      url = cleanEndpoint.startsWith('/api/v1/') ? cleanEndpoint : `/api/v1${cleanEndpoint}`;
-    } else if (base.endsWith('/api/v1')) {
-      url = `${base}${cleanEndpoint}`;
-    } else if (cleanEndpoint.startsWith('/api/v1/')) {
-      url = `${base}${cleanEndpoint}`;
-    } else {
-      url = `${base}/api/v1${cleanEndpoint}`;
-    }
+    url = cleanEndpoint.startsWith('/api/v1/') ? `${base}${cleanEndpoint}` : `${base}/api/v1${cleanEndpoint}`;
   }
 
-  // Prevent Mixed Content errors: upgrade HTTP to HTTPS on HTTPS pages
-  if (typeof window !== 'undefined' && window.location.protocol === 'https:' && url.startsWith('http://')) {
+  // Prevent Mixed Content errors: upgrade HTTP to HTTPS on HTTPS pages (except localhost)
+  if (
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'https:' &&
+    url.startsWith('http://') &&
+    !url.includes('localhost') &&
+    !url.includes('127.0.0.1')
+  ) {
     url = url.replace(/^http:\/\//, 'https://');
   }
 
@@ -39,7 +34,6 @@ export function getImageUrl(pathOrUrl) {
   if (!pathOrUrl) return '';
 
   let cleanPath = pathOrUrl;
-  // Convert gs://bucket/path or raw Firebase Storage object paths to authenticated backend proxy path
   if (cleanPath.startsWith('gs://')) {
     const withoutScheme = cleanPath.replace(/^gs:\/\/[^/]+\//, '');
     cleanPath = `/api/v1/upload/files/${encodeURIComponent(withoutScheme)}`;
@@ -47,20 +41,16 @@ export function getImageUrl(pathOrUrl) {
     cleanPath = `/api/v1/upload/files/${encodeURIComponent(cleanPath)}`;
   }
 
-  // If stored in DB with http://localhost:5000/uploads/... or http://127.0.0.1:5000/uploads/...
-  // strip the domain prefix so it uses the active API_BASE_URL or relative HTTPS path
-  if (cleanPath.startsWith('http://localhost:5000') || cleanPath.startsWith('https://localhost:5000') ||
-      cleanPath.startsWith('http://127.0.0.1:5000') || cleanPath.startsWith('https://127.0.0.1:5000')) {
+  if (
+    cleanPath.startsWith('http://localhost:5000') ||
+    cleanPath.startsWith('https://localhost:5000') ||
+    cleanPath.startsWith('http://127.0.0.1:5000') ||
+    cleanPath.startsWith('https://127.0.0.1:5000')
+  ) {
     cleanPath = cleanPath.replace(/^https?:\/\/(localhost|127\.0\.0\.1):5000/, '');
   }
 
-  const configuredBackend = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/+$/, '').replace(/\/api\/v1$/, '');
-  if (configuredBackend && cleanPath.startsWith(`${configuredBackend}/`)) {
-    cleanPath = cleanPath.slice(configuredBackend.length);
-  }
-
   if (cleanPath.startsWith('http://') || cleanPath.startsWith('https://')) {
-    // If page is HTTPS but URL is HTTP, attempt protocol upgrade to avoid Mixed Content
     if (typeof window !== 'undefined' && window.location.protocol === 'https:' && cleanPath.startsWith('http://')) {
       return cleanPath.replace(/^http:\/\//, 'https://');
     }
@@ -69,55 +59,101 @@ export function getImageUrl(pathOrUrl) {
 
   const base = getBaseApiUrl();
   const formattedPath = cleanPath.startsWith('/') ? cleanPath : `/${cleanPath}`;
-
-  let fullUrl = base ? `${base}${formattedPath}` : formattedPath;
-  if (typeof window !== 'undefined' && window.location.protocol === 'https:' && fullUrl.startsWith('http://')) {
+  let fullUrl = `${base}${formattedPath}`;
+  if (
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'https:' &&
+    fullUrl.startsWith('http://') &&
+    !fullUrl.includes('localhost') &&
+    !fullUrl.includes('127.0.0.1')
+  ) {
     fullUrl = fullUrl.replace(/^http:\/\//, 'https://');
   }
-
   return fullUrl;
+}
+
+const signedImageUrlCache = new Map(); // pathOrUrl -> { url, expiresAt }
+const SIGNED_CACHE_TTL_MS = 10 * 60 * 1000;
+
+export async function fetchAuthorizedImageSrc(pathOrUrl) {
+  const resolved = getImageUrl(pathOrUrl);
+  if (!resolved) return '';
+
+  const needsBearer = resolved.includes('/api/v1/upload/files/');
+  if (!needsBearer) {
+    return resolved;
+  }
+
+  const cached = signedImageUrlCache.get(pathOrUrl);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.url;
+  }
+
+  const separator = resolved.includes('?') ? '&' : '?';
+  const signedEndpoint = `${resolved}${separator}signed=true`;
+
+  const token = await getValidFirebaseToken(false);
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const res = await fetch(signedEndpoint, { headers, cache: 'no-store' });
+  if (!res.ok) {
+    return '';
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    const data = await res.json();
+    if (data?.url) {
+      signedImageUrlCache.set(pathOrUrl, { url: data.url, expiresAt: Date.now() + SIGNED_CACHE_TTL_MS });
+      return data.url;
+    }
+  }
+
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  return objectUrl;
 }
 
 let isRedirectingToLogin = false;
 
-function handleUnauthorizedRedirect() {
-  if (
-    typeof window !== 'undefined' &&
-    window.location.pathname !== '/' &&
-    window.location.pathname !== '/login'
-  ) {
-    if (!isRedirectingToLogin) {
-      isRedirectingToLogin = true;
-      window.location.href = '/';
-    }
+async function handleUnauthorizedSession(skipRedirect = false) {
+  if (typeof window === 'undefined') {
     throw new Error('Unauthorized');
   }
+
+  if (auth && auth.currentUser) {
+    try {
+      await signOut(auth);
+    } catch {
+      // Ignore signOut error
+    }
+  }
+
+  if (
+    !skipRedirect &&
+    window.location.pathname !== '/' &&
+    window.location.pathname !== '/login' &&
+    !isRedirectingToLogin
+  ) {
+    isRedirectingToLogin = true;
+    window.location.href = '/';
+  }
+  throw new Error('Unauthorized');
 }
 
-export async function apiFetch(endpoint, options = {}) {
-  const url = resolveApiUrl(endpoint);
-
-  const defaultHeaders = {
-    'Content-Type': 'application/json',
-    ...(options.headers || {})
-  };
-
-  // Strictly use secure HttpOnly cookies (credentials: 'include') - no token in localStorage
-  const response = await fetch(url, {
-    ...options,
-    headers: defaultHeaders,
-    credentials: 'include',
-    cache: options.cache || 'no-store'
-  });
-
-  if (response.status === 401) {
-    handleUnauthorizedRedirect();
+export async function getValidFirebaseToken(forceRefresh = false) {
+  if (!isFirebaseClientConfigured() || !auth) {
+    return null;
   }
-
-  if (response.ok && (endpoint.includes('/auth/login') || endpoint.includes('/auth/register'))) {
-    isRedirectingToLogin = false;
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady();
   }
+  if (!auth.currentUser) {
+    return null;
+  }
+  return auth.currentUser.getIdToken(forceRefresh);
+}
 
+async function parseErrorResponse(response) {
   const contentType = response.headers.get('content-type') || '';
   let data = {};
   let rawText = '';
@@ -129,54 +165,103 @@ export async function apiFetch(endpoint, options = {}) {
   } catch {
     data = {};
   }
-
-  if (!response.ok) {
-    const snippet = rawText
-      ? rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180)
-      : '';
-    throw new Error(
-      data?.error ||
-      data?.message ||
-      (snippet ? `HTTP ${response.status}: ${snippet}` : `Request failed with status ${response.status}`)
-    );
-  }
-
-  return data;
+  const snippet = rawText
+    ? rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180)
+    : '';
+  const message =
+    data?.error ||
+    data?.message ||
+    (snippet ? `HTTP ${response.status}: ${snippet}` : `Request failed with status ${response.status}`);
+  const err = new Error(message);
+  err.status = response.status;
+  err.data = data;
+  return { err, data };
 }
 
-/**
- * Executes a streaming fetch with real-time SSE event updates
- */
+async function executeAuthenticatedFetch(url, options = {}, { retried = false } = {}) {
+  const {
+    skipAuth = false,
+    skipAuthRedirect = false,
+    headers: customHeaders = {},
+    isMultipart = false,
+    ...fetchRest
+  } = options;
+
+  const headers = { ...customHeaders };
+  if (!isMultipart && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  if (!skipAuth) {
+    const token = await getValidFirebaseToken(retried);
+    if (!token) {
+      await handleUnauthorizedSession(skipAuthRedirect);
+    }
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  let response;
+  try {
+    response = await fetch(url, {
+      ...fetchRest,
+      headers,
+      cache: fetchRest.cache || 'no-store'
+    });
+  } catch (networkErr) {
+    const err = new Error('Unable to reach Dossier backend service. Please verify connectivity.');
+    err.cause = networkErr;
+    err.status = 0;
+    throw err;
+  }
+
+  if (response.status === 401 && !skipAuth) {
+    if (!retried) {
+      return executeAuthenticatedFetch(url, options, { retried: true });
+    }
+    await handleUnauthorizedSession(skipAuthRedirect);
+  }
+
+  return response;
+}
+
+export async function apiFetch(endpoint, options = {}) {
+  const url = resolveApiUrl(endpoint);
+  const response = await executeAuthenticatedFetch(url, options);
+
+  if (!response.ok) {
+    const { err } = await parseErrorResponse(response);
+    throw err;
+  }
+
+  if (response.status === 204) return {};
+
+  const text = await response.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    return {};
+  }
+}
+
 export async function apiStreamFetch(endpoint, options = {}, onProgress = null) {
   const url = resolveApiUrl(endpoint);
-
-  const defaultHeaders = {
-    'Content-Type': 'application/json',
-    'Accept': 'text/event-stream, application/json',
-    ...(options.headers || {})
-  };
-
-  const response = await fetch(url, {
+  const response = await executeAuthenticatedFetch(url, {
     ...options,
-    headers: defaultHeaders,
-    credentials: 'include'
+    headers: {
+      Accept: 'text/event-stream, application/json',
+      ...(options.headers || {})
+    }
   });
 
-  if (response.status === 401) {
-    handleUnauthorizedRedirect();
+  if (!response.ok) {
+    const { err } = await parseErrorResponse(response);
+    throw err;
   }
 
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.includes('text/event-stream') || !response.body) {
-    let data = {};
-    try {
-      data = await response.json();
-    } catch {
-      data = {};
-    }
-    if (!response.ok) {
-      throw new Error(data?.error || data?.message || `Request failed with status ${response.status}`);
-    }
+    const data = await response.json().catch(() => ({}));
     return data;
   }
 
@@ -217,14 +302,8 @@ export async function apiStreamFetch(endpoint, options = {}, onProgress = null) 
     }
   }
 
-  if (streamError) {
-    throw streamError;
-  }
-
-  if (!finalResult) {
-    throw new Error('Incomplete response received from server');
-  }
-
+  if (streamError) throw streamError;
+  if (!finalResult) throw new Error('Incomplete response received from server');
   return finalResult;
 }
 
@@ -233,26 +312,20 @@ export async function apiUploadFile(file) {
   const formData = new FormData();
   formData.append('file', file);
 
-  const response = await fetch(url, {
+  const response = await executeAuthenticatedFetch(url, {
     method: 'POST',
     body: formData,
-    credentials: 'include'
+    isMultipart: true
   });
 
-  if (response.status === 401) {
-    handleUnauthorizedRedirect();
-  }
-
-  let data = {};
-  try {
-    data = await response.json();
-  } catch {
-    data = {};
-  }
-
   if (!response.ok) {
-    throw new Error(data.error || data.message || 'File upload failed');
+    const { err } = await parseErrorResponse(response);
+    throw err;
   }
 
-  return data;
+  return response.json().catch(() => ({}));
+}
+
+export function resetUnauthorizedRedirectFlag() {
+  isRedirectingToLogin = false;
 }

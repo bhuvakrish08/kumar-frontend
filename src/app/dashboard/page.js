@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { routeUserMessage } from '@/lib/intentRouter';
+import { useAuth } from '@/context/AuthContext';
+import ProtectedRoute from '@/components/auth/ProtectedRoute';
 
 // Core Components
 import AppLayout from '@/components/conversation/AppLayout';
@@ -20,6 +22,7 @@ import ProfileModule from '@/components/me/ProfileModule';
 function DashboardContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { userProfile, logout } = useAuth();
 
   // Navigation State
   const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'people' | 'todos' | 'me'
@@ -30,7 +33,7 @@ function DashboardContent() {
   const [isNewContactModalOpen, setIsNewContactModalOpen] = useState(false);
 
   // Application Data
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(userProfile || null);
   const [contacts, setContacts] = useState([]);
   const [commitments, setCommitments] = useState([]);
   const [interactions, setRecentInteractions] = useState([]);
@@ -73,19 +76,21 @@ function DashboardContent() {
     }
   ];
 
-  // 1. Initial Load: Authenticate and Fetch Data
+  // 1. Initial Load: Sync profile and fetch CRM data
+  useEffect(() => {
+    if (userProfile) {
+      setUser(userProfile);
+    }
+  }, [userProfile]);
+
   const loadInitialData = useCallback(async () => {
+    if (!userProfile) return;
     try {
-      const [meData, cData, cmData, iData] = await Promise.all([
-        apiFetch('/auth/me'),
+      const [cData, cmData, iData] = await Promise.all([
         apiFetch('/contacts').catch(() => []),
         apiFetch('/commitments').catch(() => []),
         apiFetch('/interactions').catch(() => [])
       ]);
-
-      if (meData?.user) {
-        setUser(meData.user);
-      }
 
       setContacts(cData || []);
       setCommitments(cmData || []);
@@ -106,11 +111,8 @@ function DashboardContent() {
       }
     } catch (err) {
       console.warn('Initial load warning:', err.message);
-      if (err.message === 'Unauthorized') {
-        window.location.href = '/';
-      }
     }
-  }, [searchParams]);
+  }, [searchParams, userProfile]);
 
   useEffect(() => {
     loadInitialData();
@@ -383,11 +385,11 @@ function DashboardContent() {
 
   const handleLogout = async () => {
     try {
-      await apiFetch('/auth/logout', { method: 'POST' });
+      await logout();
     } catch (err) {
       console.warn('Logout error:', err.message);
     } finally {
-      window.location.href = '/';
+      router.replace('/');
     }
   };
 
@@ -603,17 +605,19 @@ function DashboardContent() {
 
 export default function DashboardPage() {
   return (
-    <Suspense fallback={
-      <div className="h-screen w-screen flex items-center justify-center bg-slate-50">
-        <div className="flex flex-col items-center space-y-2">
-          <div className="w-10 h-10 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-bold text-lg animate-pulse">
-            D
+    <ProtectedRoute>
+      <Suspense fallback={
+        <div className="h-screen w-screen flex items-center justify-center bg-slate-50">
+          <div className="flex flex-col items-center space-y-2">
+            <div className="w-10 h-10 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-bold text-lg animate-pulse">
+              D
+            </div>
+            <span className="text-xs font-semibold text-slate-500">Loading Dossier Workspace...</span>
           </div>
-          <span className="text-xs font-semibold text-slate-500">Loading Dossier Workspace...</span>
         </div>
-      </div>
-    }>
-      <DashboardContent />
-    </Suspense>
+      }>
+        <DashboardContent />
+      </Suspense>
+    </ProtectedRoute>
   );
 }

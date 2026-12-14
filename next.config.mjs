@@ -3,7 +3,6 @@ const nextConfig = {
   reactStrictMode: true,
   async rewrites() {
     const rawBackend =
-      process.env.BACKEND_API_URL ||
       process.env.NEXT_PUBLIC_API_URL ||
       (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:5000');
     const backendUrl = rawBackend.replace(/\/+$/, '').replace(/\/api\/v1$/, '');
@@ -20,4 +19,3 @@ const nextConfig = {
 };
 
 export default nextConfig;
-

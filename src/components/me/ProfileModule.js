@@ -86,7 +86,7 @@ export default function ProfileModule({
                 <EditIcon className="w-4 h-4 text-slate-500" />
                 <span className="font-semibold">Change Password</span>
               </div>
-              <span className="text-[11px] text-slate-400">Bcrypt Protected</span>
+              <span className="text-[11px] text-slate-400">Firebase Auth Protected</span>
             </button>
           </div>
         </div>

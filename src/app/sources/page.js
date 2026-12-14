@@ -2,9 +2,10 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import Header from '@/components/Header';
+import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import { apiFetch } from '@/lib/api';
 
-export default function SourcesPage() {
+function SourcesContent() {
   const [sources, setSources] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -307,5 +308,13 @@ export default function SourcesPage() {
         )}
       </div>
     </main>
+  );
+}
+
+export default function SourcesPage() {
+  return (
+    <ProtectedRoute>
+      <SourcesContent />
+    </ProtectedRoute>
   );
 }
