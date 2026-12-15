@@ -1,178 +1,280 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import {
-  apiFetch,
-  setCsrfToken,
-  clearCsrfToken,
-  resetUnauthorizedRedirectFlag
-} from '@/lib/api';
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  updatePassword,
+  signOut
+} from 'firebase/auth';
+import {
+  auth,
+  isFirebaseClientConfigured,
+  getFirebaseAuthInstance,
+  getFirebaseConfigErrorMessage,
+  ensureAuthPersistenceReady
+} from '@/lib/firebase';
+import { apiFetch, resetUnauthorizedRedirectFlag, resetSignedUrlCache } from '@/lib/api';
 
 const AuthContext = createContext(null);
 
+export function mapFirebaseAuthError(err) {
+  const code = String(err?.code || '');
+  switch (code) {
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/user-disabled':
+      return 'Your account has been disabled. Please contact your administrator.';
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+    case 'auth/invalid-credential':
+      return 'Incorrect email or password. Please try again.';
+    case 'auth/too-many-requests':
+      return 'Too many failed attempts. Please wait a few minutes and try again.';
+    case 'auth/email-already-in-use':
+      return 'An account with this email address already exists.';
+    case 'auth/weak-password':
+      return 'Password is too weak. Please use at least 10 characters.';
+    case 'auth/requires-recent-login':
+      return 'For your security, please enter your current password to confirm this change.';
+    case 'auth/network-request-failed':
+      return 'Network error communicating with authentication service. Please try again.';
+    default:
+      return err?.message || 'Authentication failed. Please try again.';
+  }
+}
+
 export function AuthProvider({ children }) {
+  const [firebaseUser, setFirebaseUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState('');
 
-  const hydrateSession = useCallback(async () => {
-    try {
-      console.info('[AuthDiag] Checking active session via GET /api/v1/auth/me');
-      const data = await apiFetch('/auth/me', { skipAuthRedirect: true });
-      if (data?.csrfToken) {
-        setCsrfToken(data.csrfToken);
-      }
-      if (!data?.user) {
-        console.warn('[AuthDiag] /me returned without user profile');
-        setUserProfile(null);
-        return null;
-      }
-      setUserProfile(data.user);
-      setAuthError('');
-      resetUnauthorizedRedirectFlag();
-      console.info('[AuthDiag] Session restored via /me', { hasUser: true, role: data.user.role });
-      return data.user;
-    } catch (err) {
-      console.warn('[AuthDiag] /me session check unsuccessful', { status: err?.status || null });
-      setUserProfile(null);
-      clearCsrfToken();
-      if (err?.status === 403) {
-        setAuthError(err.message || 'Account is disabled or inactive.');
-      } else {
-        setAuthError('');
-      }
-      return null;
-    }
-  }, []);
+  const isAuthFlowInProgressRef = useRef(false);
 
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      await hydrateSession();
-      if (active) setLoading(false);
-    })();
-    return () => {
-      active = false;
-    };
-  }, [hydrateSession]);
-
-  const login = useCallback(async (identifier, password) => {
-    setAuthError('');
-    console.info('[AuthDiag] Login API request started -> POST /api/v1/auth/login');
-    const loginRes = await apiFetch('/auth/login', {
-      method: 'POST',
+  const loadBackendProfile = useCallback(async (explicitIdToken = null) => {
+    const headers = explicitIdToken ? { Authorization: `Bearer ${explicitIdToken}` } : {};
+    const data = await apiFetch('/auth/me', {
       skipAuthRedirect: true,
-      skipRefresh: true,
-      body: JSON.stringify({
-        username: String(identifier || '').trim(),
-        password: String(password || '')
-      })
+      headers
     });
-
-    console.info('[AuthDiag] Login response received', {
-      hasUser: Boolean(loginRes?.user),
-      hasCsrfToken: Boolean(loginRes?.csrfToken)
-    });
-
-    if (!loginRes?.user) {
-      throw new Error('Invalid login response from server.');
-    }
-
-    if (loginRes?.csrfToken) {
-      setCsrfToken(loginRes.csrfToken);
-    }
-
-    // Confirm HttpOnly cookie session via /auth/me to load latest Firestore profile
-    console.info('[AuthDiag] Verifying HttpOnly cookie session via GET /api/v1/auth/me');
-    const meData = await apiFetch('/auth/me', {
-      skipAuthRedirect: true,
-      skipRefresh: true
-    });
-    const verifiedUser = meData?.user || loginRes.user;
-    if (!verifiedUser) {
-      throw new Error('Authentication succeeded, but session verification failed.');
-    }
-    if (meData?.csrfToken) {
-      setCsrfToken(meData.csrfToken);
-    }
-    console.info('[AuthDiag] User profile loaded', { hasUser: true, role: verifiedUser.role });
-    setUserProfile(verifiedUser);
-    resetUnauthorizedRedirectFlag();
-    console.info('[AuthDiag] Authentication state updated', { role: verifiedUser.role });
-    return verifiedUser;
-  }, []);
-
-  const register = useCallback(async ({ username, email, mobile_no, password, name }) => {
-    setAuthError('');
-    const data = await apiFetch('/auth/register', {
-      method: 'POST',
-      skipAuthRedirect: true,
-      skipRefresh: true,
-      body: JSON.stringify({
-        username: String(username || '').trim(),
-        email: String(email || '').trim(),
-        mobile_no: String(mobile_no || '').trim(),
-        password: String(password || ''),
-        name: String(name || username || '').trim()
-      })
-    });
-
-    if (data?.csrfToken) {
-      setCsrfToken(data.csrfToken);
-    }
     if (!data?.user) {
-      throw new Error('Registration failed. Invalid response from server.');
+      const missingErr = new Error('User profile is missing from Dossier database.');
+      missingErr.status = 404;
+      throw missingErr;
     }
-    setUserProfile(data.user);
-    resetUnauthorizedRedirectFlag();
+    if (data.user.isActive === false) {
+      const disabledErr = new Error('Account is disabled or inactive.');
+      disabledErr.status = 403;
+      throw disabledErr;
+    }
     return data.user;
   }, []);
 
-  const logout = useCallback(async ({ revokeAll = false } = {}) => {
+  useEffect(() => {
+    if (!isFirebaseClientConfigured() || !auth) {
+      setAuthError(getFirebaseConfigErrorMessage());
+      setLoading(false);
+      return undefined;
+    }
+
+    let isMounted = true;
+    let unsubscribe = () => {};
+
+    ensureAuthPersistenceReady().then(() => {
+      if (!isMounted) return;
+      unsubscribe = onAuthStateChanged(
+        auth,
+        async (fbUser) => {
+          if (!isMounted) return;
+          if (!fbUser) {
+            setFirebaseUser(null);
+            setUserProfile(null);
+            resetSignedUrlCache();
+            setLoading(false);
+            return;
+          }
+
+          setFirebaseUser(fbUser);
+          if (isAuthFlowInProgressRef.current) {
+            return;
+          }
+
+          setLoading(true);
+          setAuthError('');
+          try {
+            const idToken = await fbUser.getIdToken();
+            const profile = await loadBackendProfile(idToken);
+            if (!isMounted) return;
+            setUserProfile(profile);
+            resetUnauthorizedRedirectFlag();
+          } catch (err) {
+            if (!isMounted) return;
+            setUserProfile(null);
+            setAuthError(err?.message || 'Failed to load user profile.');
+            if (err?.status === 401 || err?.status === 403 || err?.status === 404) {
+              await signOut(auth).catch(() => {});
+              if (isMounted) setFirebaseUser(null);
+            }
+          } finally {
+            if (isMounted) setLoading(false);
+          }
+        },
+        (fbErr) => {
+          if (!isMounted) return;
+          setAuthError(mapFirebaseAuthError(fbErr));
+          setLoading(false);
+        }
+      );
+    });
+
+    return () => {
+      isMounted = false;
+      unsubscribe();
+    };
+  }, [loadBackendProfile]);
+
+  const login = useCallback(async (email, password) => {
+    const fbAuth = getFirebaseAuthInstance();
+    isAuthFlowInProgressRef.current = true;
+    setAuthError('');
     try {
-      await apiFetch('/auth/logout', {
+      await ensureAuthPersistenceReady();
+      const cred = await signInWithEmailAndPassword(fbAuth, String(email || '').trim(), String(password || ''));
+      const idToken = await cred.user.getIdToken();
+      const profile = await loadBackendProfile(idToken);
+      setFirebaseUser(cred.user);
+      setUserProfile(profile);
+      resetUnauthorizedRedirectFlag();
+      return profile;
+    } catch (err) {
+      if (fbAuth.currentUser && err?.status) {
+        await signOut(fbAuth).catch(() => {});
+        setFirebaseUser(null);
+        setUserProfile(null);
+      }
+      const friendly = new Error(mapFirebaseAuthError(err));
+      friendly.status = err?.status || null;
+      throw friendly;
+    } finally {
+      isAuthFlowInProgressRef.current = false;
+    }
+  }, [loadBackendProfile]);
+
+  const register = useCallback(async ({ username, email, mobile_no, password, name, phone_region }) => {
+    const fbAuth = getFirebaseAuthInstance();
+    isAuthFlowInProgressRef.current = true;
+    setAuthError('');
+    let createdFirebaseUser = null;
+    try {
+      await ensureAuthPersistenceReady();
+      const cred = await createUserWithEmailAndPassword(fbAuth, String(email || '').trim(), String(password || ''));
+      createdFirebaseUser = cred.user;
+      const idToken = await cred.user.getIdToken();
+
+      const regData = await apiFetch('/auth/register', {
         method: 'POST',
         skipAuthRedirect: true,
-        skipRefresh: true,
-        body: JSON.stringify({ revokeAll })
-      }).catch(() => {});
+        headers: { Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({
+          username: String(username || '').trim(),
+          name: String(name || username || '').trim(),
+          full_name: String(name || username || '').trim(),
+          mobile_no: String(mobile_no || '').trim(),
+          phone_region: phone_region || null
+        })
+      });
+
+      const profile = regData?.user || (await loadBackendProfile(idToken));
+      setFirebaseUser(cred.user);
+      setUserProfile(profile);
+      resetUnauthorizedRedirectFlag();
+      return profile;
+    } catch (err) {
+      if (createdFirebaseUser && err?.status) {
+        await createdFirebaseUser.delete().catch(() => signOut(fbAuth).catch(() => {}));
+        setFirebaseUser(null);
+        setUserProfile(null);
+      }
+      const friendly = new Error(mapFirebaseAuthError(err));
+      friendly.status = err?.status || null;
+      throw friendly;
     } finally {
-      clearCsrfToken();
+      isAuthFlowInProgressRef.current = false;
+    }
+  }, [loadBackendProfile]);
+
+  const logout = useCallback(async () => {
+    try {
+      if (isFirebaseClientConfigured() && auth) {
+        await signOut(auth);
+      }
+    } finally {
+      resetSignedUrlCache();
+      setFirebaseUser(null);
       setUserProfile(null);
       setAuthError('');
     }
   }, []);
 
   const refreshProfile = useCallback(async () => {
-    return hydrateSession();
-  }, [hydrateSession]);
+    if (!auth?.currentUser) return null;
+    const idToken = await auth.currentUser.getIdToken(true);
+    const profile = await loadBackendProfile(idToken);
+    setUserProfile(profile);
+    return profile;
+  }, [loadBackendProfile]);
+
+  const sendPasswordReset = useCallback(async (email) => {
+    const fbAuth = getFirebaseAuthInstance();
+    try {
+      await sendPasswordResetEmail(fbAuth, String(email || '').trim());
+    } catch (err) {
+      throw new Error(mapFirebaseAuthError(err));
+    }
+  }, []);
 
   const updateUserPassword = useCallback(async (currentPassword, newPassword) => {
-    const data = await apiFetch('/auth/change-credentials', {
-      method: 'PUT',
-      skipAuthRedirect: true,
-      body: JSON.stringify({ currentPassword, newPassword })
-    });
-    if (data?.csrfToken) {
-      setCsrfToken(data.csrfToken);
+    const fbAuth = getFirebaseAuthInstance();
+    const currentUser = fbAuth.currentUser;
+    if (!currentUser || !currentUser.email) {
+      throw new Error('Active authenticated session is required to update password.');
     }
-    if (data?.user) {
-      setUserProfile(data.user);
+    try {
+      const credential = EmailAuthProvider.credential(currentUser.email, String(currentPassword || ''));
+      await reauthenticateWithCredential(currentUser, credential);
+      await updatePassword(currentUser, String(newPassword || '').trim());
+
+      const freshToken = await currentUser.getIdToken(true);
+      await apiFetch('/auth/change-credentials', {
+        method: 'PUT',
+        skipAuthRedirect: true,
+        headers: { Authorization: `Bearer ${freshToken}` },
+        body: JSON.stringify({})
+      }).catch(() => {});
+    } catch (err) {
+      throw new Error(mapFirebaseAuthError(err));
     }
-    return data;
   }, []);
 
   return (
     <AuthContext.Provider
       value={{
+        firebaseUser,
         user: userProfile,
         userProfile,
         loading,
         authError,
         login,
+        loginWithEmail: login,
         register,
         logout,
         refreshProfile,
+        sendPasswordReset,
         updateUserPassword
       }}
     >

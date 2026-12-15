@@ -18,8 +18,33 @@ env:
     availability:
       - BUILD
       - RUNTIME
-  - variable: NEXT_PUBLIC_API_URL
-    value: https://kumar-backend-820425633351.europe-west1.run.app
+  - variable: NEXT_PUBLIC_FIREBASE_API_KEY
+    value: AIzaSyBHLJ9c2iiCjUU4huyiRrDcMlIOMD_yZx0
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
+    value: dossier-293fc.firebaseapp.com
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_PROJECT_ID
+    value: dossier-293fc
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
+    value: dossier-293fc.firebasestorage.app
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
+    value: "820425633351"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_APP_ID
+    value: 1:820425633351:web:20358659657f9f14a90b62
     availability:
       - BUILD
       - RUNTIME

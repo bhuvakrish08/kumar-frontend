@@ -39,15 +39,14 @@ export default function LoginPage() {
     setError('');
   }
 
-  // Handle Login Submission via Express JWT / HttpOnly Cookie Auth
+  // Handle Login Submission via Firebase Client SDK -> Backend /auth/me verification
   async function handleLogin(e) {
     e.preventDefault();
     if (loading) return;
 
-    console.info('[AuthDiag] Login handler started');
-    const cleanIdentifier = username.trim();
-    if (!cleanIdentifier || !password) {
-      setError('Please enter your username/email and password.');
+    const cleanEmail = username.trim();
+    if (!cleanEmail || !password) {
+      setError('Please enter your email address and password.');
       return;
     }
 
@@ -56,22 +55,17 @@ export default function LoginPage() {
     let isNavigating = false;
 
     try {
-      const profile = await login(cleanIdentifier, password);
+      const profile = await login(cleanEmail, password);
       if (!profile) {
         throw new Error('Unable to load user profile from server.');
       }
 
       isNavigating = true;
-      console.info('[AuthDiag] Redirect started -> /dashboard', { role: profile.role });
       router.replace('/dashboard');
     } catch (err) {
-      console.error('[AuthDiag] Exact failure stage during login:', {
-        message: err?.message,
-        status: err?.status || null
-      });
       setError(
         err?.message ||
-        'Invalid credentials. Please try again.'
+        'Invalid email or password. Please try again.'
       );
     } finally {
       if (!isNavigating) {
@@ -80,7 +74,7 @@ export default function LoginPage() {
     }
   }
 
-  // Handle Register Submission via Express JWT / HttpOnly Cookie Auth
+  // Handle Register Submission via Firebase Client SDK + Backend Firestore Profile Sync
   async function handleRegister(e) {
     e.preventDefault();
     if (loading) return;
@@ -241,19 +235,19 @@ export default function LoginPage() {
         {/* SIGN IN FORM */}
         {mode === 'login' ? (
           <form onSubmit={handleLogin} className="grid" style={{ gap: '16px' }}>
-            {/* Username or Email */}
+            {/* Email Address */}
             <div className="field">
-              <label>Username or Email</label>
+              <label>Email Address</label>
               <input
-                type="text"
-                name="username"
-                autoComplete="username"
+                type="email"
+                name="email"
+                autoComplete="email"
                 value={username}
                 onChange={(e) => {
                   setUsername(e.target.value);
                   if (error) setError('');
                 }}
-                placeholder="Enter your username or email"
+                placeholder="you@example.com"
                 required
                 autoFocus
                 disabled={loading}
@@ -476,12 +470,12 @@ export default function LoginPage() {
         )}
       </div>
 
-      {/* Forgot Password Brevo OTP Modal */}
+      {/* Forgot Password Firebase Reset Modal */}
       <ForgotPasswordModal
         isOpen={isForgotPasswordOpen}
         onClose={() => setIsForgotPasswordOpen(false)}
         onPasswordResetSuccess={() => {
-          setSuccessMsg('Your password has been reset successfully. Please sign in with your new password.');
+          setSuccessMsg('Password reset email sent. Check your inbox and sign in with your new password.');
         }}
       />
     </main>
