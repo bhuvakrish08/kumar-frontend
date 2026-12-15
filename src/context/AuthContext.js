@@ -74,25 +74,28 @@ export function AuthProvider({ children }) {
       hasCsrfToken: Boolean(loginRes?.csrfToken)
     });
 
+    if (!loginRes?.user) {
+      throw new Error('Invalid login response from server.');
+    }
+
     if (loginRes?.csrfToken) {
       setCsrfToken(loginRes.csrfToken);
     }
 
-    // Confirm profile via /auth/me to verify HttpOnly cookie session end-to-end
-    console.info('[AuthDiag] Verifying cookie session via GET /api/v1/auth/me');
+    // Confirm HttpOnly cookie session via /auth/me to load latest Firestore profile
+    console.info('[AuthDiag] Verifying HttpOnly cookie session via GET /api/v1/auth/me');
     const meData = await apiFetch('/auth/me', {
       skipAuthRedirect: true,
       skipRefresh: true
     });
-    const verifiedUser = meData?.user || loginRes?.user;
+    const verifiedUser = meData?.user || loginRes.user;
     if (!verifiedUser) {
-      console.error('[AuthDiag] Failure stage: /auth/me returned empty user profile');
       throw new Error('Authentication succeeded, but session verification failed.');
     }
-    console.info('[AuthDiag] User profile loaded', { hasUser: true, role: verifiedUser.role });
     if (meData?.csrfToken) {
       setCsrfToken(meData.csrfToken);
     }
+    console.info('[AuthDiag] User profile loaded', { hasUser: true, role: verifiedUser.role });
     setUserProfile(verifiedUser);
     resetUnauthorizedRedirectFlag();
     console.info('[AuthDiag] Authentication state updated', { role: verifiedUser.role });

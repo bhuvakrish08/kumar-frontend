@@ -21,8 +21,8 @@ export function resolveApiUrl(endpoint) {
   const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
   const apiPath = cleanEndpoint.startsWith('/api/v1/') ? cleanEndpoint : `/api/v1${cleanEndpoint}`;
 
-  // In browser runtime, always route through the same-origin Next.js /api/v1 proxy so
-  // HttpOnly auth cookies stay strict first-party cookies across Chrome, Safari, and Incognito.
+  // In browser execution, route through the same-origin Next.js /api/v1 proxy so
+  // HttpOnly auth cookies (dossier_session & dossier_refresh) remain first-party.
   if (typeof window !== 'undefined') {
     return apiPath;
   }
@@ -77,7 +77,7 @@ export function getImageUrl(pathOrUrl) {
   return fullUrl;
 }
 
-// Strict in-memory CSRF token store (never stored in localStorage or sessionStorage)
+// Strict in-memory CSRF token store (no JWTs or session tokens in Web Storage)
 let inMemoryCsrfToken = null;
 const signedImageUrlCache = new Map();
 const SIGNED_CACHE_TTL_MS = 10 * 60 * 1000;

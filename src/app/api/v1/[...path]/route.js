@@ -29,7 +29,7 @@ function rewriteCookieForClientOrigin(rawCookie, isHttpsClient) {
   if (isHttpsClient && !/;\s*secure\b/i.test(adjusted)) {
     adjusted = `${adjusted}; Secure`;
   } else if (!isHttpsClient) {
-    adjusted = adjusted.replace(/;\s*secure\b/gi, '');
+    adjusted = adjusted.replace(/;\s*secure\b/i, '');
   }
   return adjusted;
 }

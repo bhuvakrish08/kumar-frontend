@@ -2,13 +2,13 @@
  * Frontend Traditional JWT & HttpOnly Cookie Auth Client Verification Suite
  *
  * Verifies:
- * 1. Zero Firebase Auth SDK imports or Firebase Auth listeners in frontend/src
- * 2. Direct API URL resolution against NEXT_PUBLIC_API_URL
- * 3. HttpOnly cookie transmission (`credentials: 'include'`) and zero localStorage/sessionStorage token storage
+ * 1. Zero Firebase Auth SDK imports, zero accessToken-in-JSON checks, zero localStorage token storage
+ * 2. Browser same-origin proxy routing (/api/v1/...) & SSR direct backend resolution
+ * 3. HttpOnly cookie transmission (`credentials: 'include'`) and first-party cookie proxy rewrite
  * 4. In-memory CSRF token attachment + X-Requested-With header on mutations
  * 5. Coalesced single `401 -> POST /api/v1/auth/refresh` retry without concurrent race loops
  * 6. Separate HTTP 403 disabled/forbidden handling & network failure handling
- * 7. AuthContext /me hydration, login (/auth/login), register, logout, ProtectedRoute RBAC, and OTP reset modals
+ * 7. AuthContext (/login, /me, /register, /logout), ProtectedRoute RBAC, OTP reset modal, and change password modal
  */
 
 import assert from 'node:assert/strict';
@@ -42,13 +42,16 @@ function runStructuralChecks() {
       'createUserWithEmailAndPassword',
       'onAuthStateChanged',
       'getIdToken',
-      '@/lib/firebase'
+      '@/lib/firebase',
+      'Login succeeded without returning an access token.',
+      'dossier_access_token',
+      'setAuthTokens'
     ]) {
-      assert(!content.includes(forbidden), `Forbidden Firebase Auth reference "${forbidden}" found in ${f}`);
+      assert(!content.includes(forbidden), `Forbidden reference "${forbidden}" found in ${f}`);
     }
   }
   assert(!fs.existsSync(path.join(frontendRoot, 'src/lib/firebase.js')), 'src/lib/firebase.js must be removed');
-  console.log('  ✅ [1/10] Zero Firebase Auth SDK imports or references across frontend/src verified.');
+  console.log('  ✅ [1/10] Zero Firebase Auth references and zero accessToken/localStorage checks verified.');
 
   const apiSrc = fs.readFileSync(path.join(frontendRoot, 'src/lib/api.js'), 'utf8');
   const authCtxSrc = fs.readFileSync(path.join(frontendRoot, 'src/context/AuthContext.js'), 'utf8');
@@ -62,15 +65,15 @@ function runStructuralChecks() {
   assert(!pkgSrc.includes('"firebase"'), 'firebase package must be removed from frontend/package.json');
   assert(!appHostingSrc.includes('NEXT_PUBLIC_FIREBASE_'), 'NEXT_PUBLIC_FIREBASE_* must be removed from apphosting.yaml');
   assert(!appHostingSrc.includes('JWT_SECRET'), 'JWT secrets must never appear in frontend apphosting.yaml');
-  console.log('  ✅ [2/10] frontend/package.json & apphosting.yaml Firebase Auth cleanup verified.');
+  console.log('  ✅ [2/10] frontend/package.json & apphosting.yaml cleanup verified.');
 
   assert(apiSrc.includes("credentials: 'include'"), 'api.js must send credentials: include');
   assert(!/\b(localStorage|sessionStorage)\s*[.\[]/.test(apiSrc), 'Tokens must not touch localStorage/sessionStorage');
   assert(apiSrc.includes('inFlightRefreshPromise'), 'api.js must coalesce concurrent 401 refresh calls');
   console.log('  ✅ [3/10] HttpOnly cookie credentials, zero browser storage, and coalesced refresh verified.');
 
-  assert(authCtxSrc.includes("'/auth/login'"), 'AuthContext must call POST /auth/login');
-  assert(authCtxSrc.includes("'/auth/me'"), 'AuthContext must hydrate session from GET /auth/me');
+  assert(authCtxSrc.includes("'/auth/login'") && authCtxSrc.includes('setCsrfToken'), 'AuthContext login must store csrfToken in memory');
+  assert(authCtxSrc.includes("'/auth/me'"), 'AuthContext must hydrate session from GET /api/v1/auth/me');
   assert(authCtxSrc.includes("'/auth/logout'"), 'AuthContext must call POST /auth/logout');
   assert(authCtxSrc.includes("'/auth/register'"), 'AuthContext must call POST /auth/register');
   console.log('  ✅ [4/10] AuthContext endpoints (/login, /me, /register, /logout) verified.');
@@ -83,7 +86,7 @@ function runStructuralChecks() {
   assert(pageSrc.includes('login(cleanIdentifier, password)'), 'Login page must invoke AuthContext login()');
   assert(forgotSrc.includes("'/auth/forgot-password'") && forgotSrc.includes("'/auth/verify-otp'") && forgotSrc.includes("'/auth/reset-password'"), 'ForgotPasswordModal must use backend OTP endpoints');
   assert(changeCredsSrc.includes('updateUserPassword('), 'ChangeCredentialsModal must call updateUserPassword()');
-  console.log('  ✅ [5/10] ProtectedRoute RBAC, login page, OTP reset modal, and change password modal verified.');
+  console.log('  ✅ [5/10] Same-origin proxy, ProtectedRoute RBAC, login page, OTP reset, and change password verified.');
 }
 
 async function runRuntimeChecks() {
