@@ -200,9 +200,93 @@ async function runRuntimeChecks() {
       () => apiFetch('/auth/me', { skipAuthRedirect: true }),
       (err) => err.status === 0 && err.message.includes('Unable to reach Dossier backend service')
     );
-    console.log('  ✅ [10/10] Network failure error mapping verified.');
+    console.log('  ✅ [10/12] Network failure error mapping verified.');
 
-    console.log('\n🎉 ALL 10 FRONTEND JWT & HTTPONLY COOKIE CHECKS PASSED!');
+    // 11. Next.js Proxy POST /api/v1/auth/login Set-Cookie preservation + sanitized diagnostics
+    const { GET: proxyGET, POST: proxyPOST } = await import('../src/app/api/v1/[...path]/route.js');
+    process.env.BACKEND_API_URL = 'https://kumar-backend-820425633351.europe-west1.run.app';
+    const capturedLogs = [];
+    const origConsoleInfo = console.info;
+    console.info = (...args) => {
+      capturedLogs.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
+    };
+
+    try {
+      globalThis.fetch = async (targetUrl, opts) => {
+        assert.strictEqual(targetUrl, 'https://kumar-backend-820425633351.europe-west1.run.app/api/v1/auth/login');
+        assert.strictEqual(opts.method, 'POST');
+        assert(opts.headers.get('x-correlation-id'), 'Proxy must attach x-correlation-id');
+        const upstreamHeaders = new Headers({ 'content-type': 'application/json' });
+        upstreamHeaders.append(
+          'set-cookie',
+          'dossier_session=secret_jwt_access_val; Domain=kumar-backend.run.app; Path=/; HttpOnly; Secure; SameSite=None'
+        );
+        upstreamHeaders.append(
+          'set-cookie',
+          'dossier_refresh=secret_jwt_refresh_val; Domain=kumar-backend.run.app; Path=/api/v1/auth; HttpOnly; Secure; SameSite=None'
+        );
+        return new Response(JSON.stringify({ user: { id: 1, role: 'owner' }, csrfToken: 'csrf_123' }), {
+          status: 200,
+          headers: upstreamHeaders
+        });
+      };
+
+      const loginReq = new Request('http://0.0.0.0:8080/api/v1/auth/login', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-proto': 'https',
+          origin: 'https://kumar-frontend--dossier-293fc.us-east4.hosted.app'
+        },
+        body: JSON.stringify({ username: 'owner', password: 'secret' })
+      });
+      const loginRes = await proxyPOST(loginReq);
+      assert.strictEqual(loginRes.status, 200);
+      assert.strictEqual(loginRes.headers.get('cdn-cache-control'), 'no-store');
+      const outCookies = loginRes.headers.getSetCookie();
+      assert.strictEqual(outCookies.length, 2, 'Both Set-Cookie headers must be preserved individually');
+      assert(outCookies[0].includes('dossier_session=secret_jwt_access_val'));
+      assert(outCookies[0].includes('Path=/') && outCookies[0].includes('SameSite=Lax') && outCookies[0].includes('Secure') && !/domain=/i.test(outCookies[0]));
+      assert(outCookies[1].includes('dossier_refresh=secret_jwt_refresh_val'));
+      assert(outCookies[1].includes('Path=/api/v1/auth') && outCookies[1].includes('SameSite=Lax') && outCookies[1].includes('Secure') && !/domain=/i.test(outCookies[1]));
+
+      const allLogText11 = capturedLogs.join('\n');
+      assert(allLogText11.includes('[API Proxy Auth Diag]'), 'Must log safe auth diagnostics');
+      assert(!allLogText11.includes('secret_jwt_access_val') && !allLogText11.includes('secret_jwt_refresh_val'), 'Logs must never expose cookie values');
+      console.log('  ✅ [11/12] Proxy login multi-Set-Cookie preservation, attribute normalization, and safe diagnostics verified.');
+
+      // 12. Next.js Proxy GET /api/v1/contacts & /commitments verbatim Cookie forwarding + diagnostics
+      for (const protectedPath of ['/api/v1/contacts', '/api/v1/commitments']) {
+        globalThis.fetch = async (targetUrl, opts) => {
+          assert.strictEqual(targetUrl, `https://kumar-backend-820425633351.europe-west1.run.app${protectedPath}`);
+          assert.strictEqual(opts.headers.get('cookie'), 'dossier_session=secret_jwt_access_val; other_pref=1');
+          assert(opts.headers.get('x-correlation-id'), 'Proxy must forward x-correlation-id');
+          return new Response(JSON.stringify([]), {
+            status: 200,
+            headers: { 'content-type': 'application/json' }
+          });
+        };
+
+        const protReq = new Request(`https://kumar-frontend--dossier-293fc.us-east4.hosted.app${protectedPath}`, {
+          method: 'GET',
+          headers: {
+            cookie: 'dossier_session=secret_jwt_access_val; other_pref=1'
+          }
+        });
+        const protRes = await proxyGET(protReq);
+        assert.strictEqual(protRes.status, 200);
+      }
+
+      const allLogText12 = capturedLogs.join('\n');
+      assert(allLogText12.includes('[API Proxy Protected Diag]'), 'Must log safe protected request diagnostics');
+      assert(allLogText12.includes('dossier_session') && allLogText12.includes('"forwardedCookiePresent":true'));
+      assert(!allLogText12.includes('secret_jwt_access_val'), 'Protected diagnostics must never expose JWT cookie values');
+      console.log('  ✅ [12/12] Proxy protected Cookie forwarding & correlation diagnostics verified.');
+    } finally {
+      console.info = origConsoleInfo;
+    }
+
+    console.log('\n🎉 ALL 12 FRONTEND JWT, PROXY & HTTPONLY COOKIE CHECKS PASSED!');
   } finally {
     globalThis.window = origWindow;
     globalThis.fetch = origFetch;
