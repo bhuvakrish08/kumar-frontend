@@ -267,6 +267,7 @@ export function AuthProvider({ children }) {
         firebaseUser,
         user: userProfile,
         userProfile,
+        isAuthenticated: Boolean(firebaseUser && userProfile),
         loading,
         authError,
         login,

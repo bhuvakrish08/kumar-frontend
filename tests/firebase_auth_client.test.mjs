@@ -73,6 +73,7 @@ function runStructuralChecks() {
 
   assert(fbSrc.includes('initializeApp') && fbSrc.includes('getApps') && fbSrc.includes('getApp') && fbSrc.includes('browserLocalPersistence'), 'firebase.js must use singleton init and browserLocalPersistence');
   assert(authCtxSrc.includes('onAuthStateChanged') && authCtxSrc.includes('signInWithEmailAndPassword') && authCtxSrc.includes('createUserWithEmailAndPassword') && authCtxSrc.includes('signOut') && authCtxSrc.includes('sendPasswordResetEmail'), 'AuthContext must implement full Firebase Auth lifecycle');
+  assert(authCtxSrc.includes('isAuthenticated'), 'AuthContext must expose isAuthenticated');
   assert(authCtxSrc.includes("'/auth/me'") && authCtxSrc.includes("'/auth/register'"), 'AuthContext must verify /auth/me and sync /auth/register');
   assert(pageSrc.includes('login(cleanEmail, password)') && pageSrc.includes('type="email"'), 'Login page must submit email/password via AuthContext');
   assert(forgotSrc.includes('sendPasswordReset('), 'ForgotPasswordModal must call Firebase sendPasswordReset');
@@ -179,7 +180,43 @@ async function runRuntimeChecks() {
     };
     await assert.rejects(() => apiFetch('/sources', { skipAuthRedirect: true }), (err) => err.status === 401);
     assert.strictEqual(loopCount, 2, '401 must retry at most once');
-    console.log('  ✅ [7/10] Single forced Firebase ID token refresh on 401 without retry loop verified.');
+    // Concurrent 401 requests coalesce into ONE forced token refresh call
+    tokenCalls = [];
+    let cAttempts = 0;
+    let cmAttempts = 0;
+    let forcedRefreshCount = 0;
+    setTokenProviderForTests(async (forceRefresh) => {
+      if (forceRefresh) {
+        forcedRefreshCount++;
+        await new Promise((r) => setTimeout(r, 15));
+        return 'fb_id_token_coalesced';
+      }
+      return 'fb_id_token_initial';
+    });
+    globalThis.fetch = async (url, opts) => {
+      if (url.endsWith('/api/v1/contacts')) {
+        cAttempts++;
+        if (cAttempts === 1) return new Response(JSON.stringify({ error: 'Expired' }), { status: 401, headers: { 'content-type': 'application/json' } });
+        assert.strictEqual(opts.headers.Authorization, 'Bearer fb_id_token_coalesced');
+        return new Response(JSON.stringify([{ id: 10 }]), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.endsWith('/api/v1/commitments')) {
+        cmAttempts++;
+        if (cmAttempts === 1) return new Response(JSON.stringify({ error: 'Expired' }), { status: 401, headers: { 'content-type': 'application/json' } });
+        assert.strictEqual(opts.headers.Authorization, 'Bearer fb_id_token_coalesced');
+        return new Response(JSON.stringify([{ id: 20 }]), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      throw new Error(`Unexpected url: ${url}`);
+    };
+    const [coContacts, coCommits] = await Promise.all([apiFetch('/contacts'), apiFetch('/commitments')]);
+    assert.strictEqual(forcedRefreshCount, 1, 'Concurrent 401 calls must coalesce forced getIdToken(true)');
+    assert.strictEqual(coContacts[0].id, 10);
+    assert.strictEqual(coCommits[0].id, 20);
+    setTokenProviderForTests(async (forceRefresh) => {
+      tokenCalls.push(Boolean(forceRefresh));
+      return forceRefresh ? 'fb_id_token_refreshed' : 'fb_id_token_initial';
+    });
+    console.log('  ✅ [7/10] Single & coalesced forced Firebase ID token refresh on 401 without retry loop verified.');
 
     // 8. HTTP 403 handled without retry loop & network failure mapped cleanly
     let count403 = 0;

@@ -71,12 +71,13 @@ export function getImageUrl(pathOrUrl) {
 }
 
 let customTokenProvider = null;
+let inFlightTokenRefreshPromise = null;
 
 export function setTokenProviderForTests(fn) {
   customTokenProvider = typeof fn === 'function' ? fn : null;
 }
 
-export async function getValidFirebaseToken(forceRefresh = false) {
+async function resolveCurrentFirebaseToken(forceRefresh = false) {
   if (customTokenProvider) {
     return customTokenProvider(forceRefresh);
   }
@@ -92,6 +93,18 @@ export async function getValidFirebaseToken(forceRefresh = false) {
     return null;
   }
   return currentUser.getIdToken(forceRefresh);
+}
+
+export async function getValidFirebaseToken(forceRefresh = false) {
+  if (!forceRefresh) {
+    return resolveCurrentFirebaseToken(false);
+  }
+  if (!inFlightTokenRefreshPromise) {
+    inFlightTokenRefreshPromise = resolveCurrentFirebaseToken(true).finally(() => {
+      inFlightTokenRefreshPromise = null;
+    });
+  }
+  return inFlightTokenRefreshPromise;
 }
 
 const signedImageUrlCache = new Map();
