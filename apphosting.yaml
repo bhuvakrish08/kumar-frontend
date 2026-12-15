@@ -13,6 +13,11 @@ env:
     availability:
       - BUILD
       - RUNTIME
+  - variable: BACKEND_API_URL
+    value: https://kumar-backend-820425633351.europe-west1.run.app
+    availability:
+      - BUILD
+      - RUNTIME
   - variable: NEXT_PUBLIC_API_URL
     value: https://kumar-backend-820425633351.europe-west1.run.app
     availability:

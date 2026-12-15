@@ -17,19 +17,23 @@ export function AuthProvider({ children }) {
 
   const hydrateSession = useCallback(async () => {
     try {
+      console.info('[AuthDiag] Checking active session via GET /api/v1/auth/me');
       const data = await apiFetch('/auth/me', { skipAuthRedirect: true });
       if (data?.csrfToken) {
         setCsrfToken(data.csrfToken);
       }
       if (!data?.user) {
+        console.warn('[AuthDiag] /me returned without user profile');
         setUserProfile(null);
         return null;
       }
       setUserProfile(data.user);
       setAuthError('');
       resetUnauthorizedRedirectFlag();
+      console.info('[AuthDiag] Session restored via /me', { hasUser: true, role: data.user.role });
       return data.user;
     } catch (err) {
+      console.warn('[AuthDiag] /me session check unsuccessful', { status: err?.status || null });
       setUserProfile(null);
       clearCsrfToken();
       if (err?.status === 403) {
@@ -54,6 +58,7 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(async (identifier, password) => {
     setAuthError('');
+    console.info('[AuthDiag] Login API request started -> POST /api/v1/auth/login');
     const loginRes = await apiFetch('/auth/login', {
       method: 'POST',
       skipAuthRedirect: true,
@@ -64,24 +69,33 @@ export function AuthProvider({ children }) {
       })
     });
 
+    console.info('[AuthDiag] Login response received', {
+      hasUser: Boolean(loginRes?.user),
+      hasCsrfToken: Boolean(loginRes?.csrfToken)
+    });
+
     if (loginRes?.csrfToken) {
       setCsrfToken(loginRes.csrfToken);
     }
 
     // Confirm profile via /auth/me to verify HttpOnly cookie session end-to-end
+    console.info('[AuthDiag] Verifying cookie session via GET /api/v1/auth/me');
     const meData = await apiFetch('/auth/me', {
       skipAuthRedirect: true,
       skipRefresh: true
     });
     const verifiedUser = meData?.user || loginRes?.user;
     if (!verifiedUser) {
+      console.error('[AuthDiag] Failure stage: /auth/me returned empty user profile');
       throw new Error('Authentication succeeded, but session verification failed.');
     }
+    console.info('[AuthDiag] User profile loaded', { hasUser: true, role: verifiedUser.role });
     if (meData?.csrfToken) {
       setCsrfToken(meData.csrfToken);
     }
     setUserProfile(verifiedUser);
     resetUnauthorizedRedirectFlag();
+    console.info('[AuthDiag] Authentication state updated', { role: verifiedUser.role });
     return verifiedUser;
   }, []);
 

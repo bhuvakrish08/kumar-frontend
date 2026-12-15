@@ -44,6 +44,7 @@ export default function LoginPage() {
     e.preventDefault();
     if (loading) return;
 
+    console.info('[AuthDiag] Login handler started');
     const cleanIdentifier = username.trim();
     if (!cleanIdentifier || !password) {
       setError('Please enter your username/email and password.');
@@ -61,9 +62,13 @@ export default function LoginPage() {
       }
 
       isNavigating = true;
+      console.info('[AuthDiag] Redirect started -> /dashboard', { role: profile.role });
       router.replace('/dashboard');
     } catch (err) {
-      console.error('Login error:', err);
+      console.error('[AuthDiag] Exact failure stage during login:', {
+        message: err?.message,
+        status: err?.status || null
+      });
       setError(
         err?.message ||
         'Invalid credentials. Please try again.'
@@ -75,7 +80,7 @@ export default function LoginPage() {
     }
   }
 
-  // Handle Register Submission via Firebase Auth + Backend Firestore Profile Onboarding
+  // Handle Register Submission via Express JWT / HttpOnly Cookie Auth
   async function handleRegister(e) {
     e.preventDefault();
     if (loading) return;

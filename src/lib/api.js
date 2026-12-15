@@ -4,27 +4,31 @@ function getBaseApiUrl() {
 }
 
 export function resolveApiUrl(endpoint) {
-  let url;
   if (endpoint.startsWith('http://') || endpoint.startsWith('https://')) {
-    url = endpoint;
-  } else {
-    const base = getBaseApiUrl();
-    const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
-    url = cleanEndpoint.startsWith('/api/v1/') ? `${base}${cleanEndpoint}` : `${base}/api/v1${cleanEndpoint}`;
+    let absUrl = endpoint;
+    if (
+      typeof window !== 'undefined' &&
+      window.location.protocol === 'https:' &&
+      absUrl.startsWith('http://') &&
+      !absUrl.includes('localhost') &&
+      !absUrl.includes('127.0.0.1')
+    ) {
+      absUrl = absUrl.replace(/^http:\/\//, 'https://');
+    }
+    return absUrl;
   }
 
-  // Prevent Mixed Content errors: upgrade HTTP to HTTPS on HTTPS pages (except localhost)
-  if (
-    typeof window !== 'undefined' &&
-    window.location.protocol === 'https:' &&
-    url.startsWith('http://') &&
-    !url.includes('localhost') &&
-    !url.includes('127.0.0.1')
-  ) {
-    url = url.replace(/^http:\/\//, 'https://');
+  const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const apiPath = cleanEndpoint.startsWith('/api/v1/') ? cleanEndpoint : `/api/v1${cleanEndpoint}`;
+
+  // In browser runtime, always route through the same-origin Next.js /api/v1 proxy so
+  // HttpOnly auth cookies stay strict first-party cookies across Chrome, Safari, and Incognito.
+  if (typeof window !== 'undefined') {
+    return apiPath;
   }
 
-  return url;
+  const base = getBaseApiUrl();
+  return `${base}${apiPath}`;
 }
 
 export function getImageUrl(pathOrUrl) {
@@ -54,8 +58,12 @@ export function getImageUrl(pathOrUrl) {
     return cleanPath;
   }
 
-  const base = getBaseApiUrl();
   const formattedPath = cleanPath.startsWith('/') ? cleanPath : `/${cleanPath}`;
+  if (typeof window !== 'undefined' && formattedPath.startsWith('/api/v1/')) {
+    return formattedPath;
+  }
+
+  const base = getBaseApiUrl();
   let fullUrl = `${base}${formattedPath}`;
   if (
     typeof window !== 'undefined' &&
@@ -255,10 +263,15 @@ async function executeCookieFetch(url, options = {}, { retried = false } = {}) {
       cache: fetchRest.cache || 'no-store'
     });
   } catch (networkErr) {
+    console.error('[AuthDiag] Network failure calling API:', { url, method });
     const err = new Error('Unable to reach Dossier backend service. Please verify connectivity.');
     err.cause = networkErr;
     err.status = 0;
     throw err;
+  }
+
+  if (url.includes('/api/v1/auth/')) {
+    console.info('[AuthDiag] Auth API status:', { url, method, status: response.status, retried });
   }
 
   const canRefresh = !skipRefresh && !retried && !isNonRefreshableAuthEndpoint(url);

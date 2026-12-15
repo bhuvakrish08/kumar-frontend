@@ -75,6 +75,10 @@ function runStructuralChecks() {
   assert(authCtxSrc.includes("'/auth/register'"), 'AuthContext must call POST /auth/register');
   console.log('  ✅ [4/10] AuthContext endpoints (/login, /me, /register, /logout) verified.');
 
+  const proxyPath = path.join(frontendRoot, 'src/app/api/v1/[...path]/route.js');
+  assert(fs.existsSync(proxyPath), 'Same-origin /api/v1 proxy route.js must exist');
+  const proxySrc = fs.readFileSync(proxyPath, 'utf8');
+  assert(proxySrc.includes('SameSite=Lax') && proxySrc.includes('x-csrf-token'), 'Proxy must rewrite cookies first-party and forward CSRF headers');
   assert(protectedRouteSrc.includes('!userProfile') && protectedRouteSrc.includes('allowedRoles'), 'ProtectedRoute must enforce session + RBAC');
   assert(pageSrc.includes('login(cleanIdentifier, password)'), 'Login page must invoke AuthContext login()');
   assert(forgotSrc.includes("'/auth/forgot-password'") && forgotSrc.includes("'/auth/verify-otp'") && forgotSrc.includes("'/auth/reset-password'"), 'ForgotPasswordModal must use backend OTP endpoints');
@@ -99,16 +103,20 @@ async function runRuntimeChecks() {
   try {
     globalThis.window = { location: { protocol: 'https:', pathname: '/dashboard', href: '' } };
 
-    // 6. URL & image normalization
+    // 6. Browser same-origin URL & SSR backend URL normalization
+    assert.strictEqual(resolveApiUrl('/auth/login'), '/api/v1/auth/login');
+    assert.strictEqual(
+      getImageUrl('gs://dossier-293fc.firebasestorage.app/users/10012/avatar.png'),
+      '/api/v1/upload/files/users%2F10012%2Favatar.png'
+    );
+
+    globalThis.window = undefined;
     assert.strictEqual(
       resolveApiUrl('/auth/login'),
       'https://kumar-backend-820425633351.europe-west1.run.app/api/v1/auth/login'
     );
-    assert.strictEqual(
-      getImageUrl('gs://dossier-293fc.firebasestorage.app/users/10012/avatar.png'),
-      'https://kumar-backend-820425633351.europe-west1.run.app/api/v1/upload/files/users%2F10012%2Favatar.png'
-    );
-    console.log('  ✅ [6/10] Runtime API & Firebase Storage proxy URL resolution verified.');
+    globalThis.window = { location: { protocol: 'https:', pathname: '/dashboard', href: '' } };
+    console.log('  ✅ [6/10] Browser same-origin proxy URL & SSR backend URL resolution verified.');
 
     // 7. Cookie credentials + in-memory CSRF token attachment on mutations
     clearCsrfToken();
