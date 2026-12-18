@@ -1,10 +1,12 @@
 'use client';
 
-import { useState, useEffect, useCallback, Suspense } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
-import { routeUserMessage } from '@/lib/intentRouter';
 import { useAuth } from '@/context/AuthContext';
+import { formatContactName } from '@/lib/formatters';
+import { useCrmWorkspace } from '@/hooks/useCrmWorkspace';
+import { useChatSession } from '@/hooks/useChatSession';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
 
 // Core Components
@@ -18,490 +20,453 @@ import ContactInfoSheet from '@/components/people/ContactInfoSheet';
 import NewContactModal from '@/components/people/NewContactModal';
 import TodoModule from '@/components/todos/TodoModule';
 import ProfileModule from '@/components/me/ProfileModule';
+import { ToastNotification } from '@/components/ui/Surface';
 
 function DashboardContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { userProfile, logout } = useAuth();
+  const { userProfile, logout, refreshProfile } = useAuth();
 
   // Navigation State
   const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'people' | 'todos' | 'me'
-  const [activeConversationId, setActiveConversationId] = useState('global'); // 'global' | contactId
-  const [activePerson, setActivePerson] = useState(null); // contact object when viewing person
-  const [isMobileThreadOpen, setIsMobileThreadOpen] = useState(false); // Mobile drill-in state
+  const [isMobileThreadOpen, setIsMobileThreadOpen] = useState(false);
   const [isInfoSheetOpen, setIsInfoSheetOpen] = useState(false);
   const [isNewContactModalOpen, setIsNewContactModalOpen] = useState(false);
 
-  // Application Data
-  const [user, setUser] = useState(userProfile || null);
-  const [contacts, setContacts] = useState([]);
-  const [commitments, setCommitments] = useState([]);
-  const [interactions, setRecentInteractions] = useState([]);
-  const [personInteractions, setPersonInteractions] = useState([]);
-  const [personHistory, setPersonHistory] = useState([]);
-  const [personSources, setPersonSources] = useState([]);
-  const [personNarrative, setPersonNarrative] = useState('');
+  const initialBootstrappedUserRef = useRef(null);
+  const searchParamsRef = useRef(searchParams);
+  searchParamsRef.current = searchParams;
 
-  // Conversation Messages State
-  const [messages, setMessages] = useState([]);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [loadingText, setLoadingText] = useState('Thinking...');
-  const [undoToast, setUndoToast] = useState(null);
+  const workspace = useCrmWorkspace(userProfile);
+  const {
+    conversations,
+    setConversations,
+    contacts,
+    setContacts,
+    commitments,
+    setCommitments,
+    suggestedPills,
+    topSuggestedPrompts,
+    openTodosCount,
+    contactsRef,
+    conversationsRef,
+    activePerson,
+    setActivePerson,
+    personInteractions,
+    personHistory,
+    personSources,
+    personMemories,
+    syncUrlParams,
+    upsertConversation,
+    upsertContact,
+    upsertCommitment,
+    refreshCrmCollections,
+    loadPersonDetails,
+    loadWorkspaceBootstrap
+  } = workspace;
 
-  // Suggested Demo Prompts (Aligned with the 6 Master Scenarios)
-  const suggestedPills = [
-    {
-      label: 'Susan Chen (New Person)',
-      text: 'Met Susan Chen at dinner yesterday. She is VP International at XYZ Beauty. Michael introduced us. Her mobile is +1 201-555-1212. She is interested in Turkey. Remind me to call her next Tuesday.'
-    },
-    {
-      label: 'Bob Smith (Duplicate Guard)',
-      text: 'Met Bob Smith today at TechVentures. Mobile is +1 415-555-8899. Email is bob@techventures.com.'
-    },
-    {
-      label: 'Ambiguous Michael',
-      text: 'Had coffee with Michael to discuss partnership opportunities.'
-    },
-    {
-      label: 'John Doe: IBM → Amazon',
-      text: 'John left IBM and joined Amazon.'
-    },
-    {
-      label: 'Find Investor (Associative)',
-      text: 'Who was the technology investor I met coming back from California?'
-    },
-    {
-      label: 'Call Action',
-      text: 'Call Marcus'
+  const chat = useChatSession({
+    activePerson,
+    contactsRef,
+    syncUrlParams,
+    upsertConversation,
+    upsertContact,
+    upsertCommitment,
+    refreshCrmCollections,
+    loadPersonDetails,
+    setMobileThreadOpen: setIsMobileThreadOpen
+  });
+
+  const {
+    activeConversationId,
+    setActiveConversationId,
+    messages,
+    setMessages,
+    hasMoreMessages,
+    loadingMoreMessages,
+    isLoadingThread,
+    setIsLoadingThread,
+    isProcessing,
+    loadingText,
+    undoToast,
+    clearUndoToast,
+    resetThreadMessages,
+    loadConversationMessages,
+    handleLoadMoreMessages,
+    handleSendMessage,
+    handleRetryMessage,
+    handleConfirmAction,
+    handleReviewConfirmed,
+    handleIdentityCandidateSelected,
+    handleIdentityCreateNewPerson,
+    handleRemindMeFromMessage,
+    handleStarMessage,
+    handleDeleteMessage
+  } = chat;
+
+  const handleSelectConversation = useCallback(async (convOrId, openMobile = true) => {
+    const convId = typeof convOrId === 'object' && convOrId !== null ? convOrId.id : convOrId;
+    setActiveTab('chat');
+    if (openMobile) setIsMobileThreadOpen(true);
+    setIsInfoSheetOpen(false);
+
+    if (!convId || convId === 'new' || convId === 'global') {
+      resetThreadMessages();
+      setActivePerson(null);
+      syncUrlParams(null, null);
+      return;
     }
-  ];
 
-  // 1. Initial Load: Sync profile and fetch CRM data
-  useEffect(() => {
-    if (userProfile) {
-      setUser(userProfile);
+    setActiveConversationId(convId);
+    setMessages([]);
+    setIsLoadingThread(true);
+
+    const convList = conversationsRef.current;
+    const contactList = contactsRef.current;
+    const convObj =
+      convList.find((c) => String(c.id) === String(convId)) ||
+      (typeof convOrId === 'object' ? convOrId : null);
+
+    if (convObj?.contactId) {
+      const matched = contactList.find((c) => String(c.id) === String(convObj.contactId)) || null;
+      setActivePerson(matched);
+      if (matched) loadPersonDetails(matched.id, matched);
+      syncUrlParams(convId, convObj.contactId);
+    } else {
+      setActivePerson(null);
+      syncUrlParams(convId, null);
     }
-  }, [userProfile]);
 
-  const loadInitialData = useCallback(async () => {
-    if (!userProfile) return;
     try {
-      const [cData, cmData, iData] = await Promise.all([
-        apiFetch('/contacts').catch(() => []),
-        apiFetch('/commitments').catch(() => []),
-        apiFetch('/interactions').catch(() => [])
-      ]);
-
-      setContacts(cData || []);
-      setCommitments(cmData || []);
-      setRecentInteractions(iData || []);
-
-      const paramContactId = searchParams.get('contactId');
-      const paramTab = searchParams.get('tab');
-
-      if (paramTab && ['chat', 'people', 'todos', 'me'].includes(paramTab)) {
-        setActiveTab(paramTab);
-      }
-
-      if (paramContactId && cData?.length > 0) {
-        const found = cData.find((c) => String(c.id) === String(paramContactId));
-        if (found) {
-          handleSelectConversation(found.id, found);
+      const data = await loadConversationMessages(convId, { reset: true });
+      const fetchedConv = data?.conversation;
+      if (fetchedConv?.contactId && !convObj?.contactId) {
+        const matched = contactsRef.current.find((c) => String(c.id) === String(fetchedConv.contactId)) || null;
+        if (matched) {
+          setActivePerson(matched);
+          loadPersonDetails(matched.id, matched);
+          syncUrlParams(convId, matched.id);
         }
       }
     } catch (err) {
-      console.warn('Initial load warning:', err.message);
-    }
-  }, [searchParams, userProfile]);
-
-  useEffect(() => {
-    loadInitialData();
-  }, [loadInitialData]);
-
-  // Load detailed information for active person
-  const loadPersonDetails = async (personId, personObj) => {
-    try {
-      const details = await apiFetch(`/contacts/${personId}`);
-      if (details) {
-        if (details.contact) {
-          setActivePerson(details.contact);
-          setContacts((prev) =>
-            prev.map((c) => (c.id === details.contact.id ? { ...c, ...details.contact } : c))
-          );
-        }
-
-        setPersonInteractions(details.interactions || []);
-        setPersonSources(details.sources || []);
-        setPersonNarrative(details.narrative || '');
-        setPersonHistory(details.contact?.history || []);
-
-        const resolved = details.contact || personObj;
-        const personSummary = details.narrative ||
-          `${resolved.first_name || ''} ${resolved.last_name || ''}${resolved.company_name ? ` is at ${resolved.company_name}` : ''}${resolved.job_title ? ` as ${resolved.job_title}` : ''}.`.trim();
-
-        setMessages([
-          {
-            id: `seed_person_${personId}`,
-            sender: 'assistant',
-            text: personSummary,
-            timestamp: new Date().toISOString()
-          }
-        ]);
+      if (err?.name !== 'AbortError') {
+        console.warn('Failed loading conversation messages:', err.message);
       }
-    } catch (err) {
-      console.warn('Failed to load person details:', err.message);
+    } finally {
+      setIsLoadingThread(false);
     }
-  };
+  }, [
+    resetThreadMessages,
+    setActivePerson,
+    syncUrlParams,
+    setActiveConversationId,
+    setMessages,
+    setIsLoadingThread,
+    conversationsRef,
+    contactsRef,
+    loadPersonDetails,
+    loadConversationMessages
+  ]);
 
-  // Switch Conversation (Global vs. Person)
-  const handleSelectConversation = (id, person = null, openMobile = true) => {
-    setActiveConversationId(id);
+  const handleSelectPerson = useCallback(async (person, openMobile = true) => {
+    if (!person) return;
+    if (openMobile) setIsMobileThreadOpen(true);
     setActivePerson(person);
     setIsInfoSheetOpen(false);
-    if (openMobile) {
-      setIsMobileThreadOpen(true);
-    }
+    loadPersonDetails(person.id, person);
 
-    if (id !== 'global' && person) {
-      loadPersonDetails(person.id, person);
-    } else {
-      setMessages([]);
-    }
-  };
-
-  // 2. Handle Message Submission via Universal Composer
-  const handleSendMessage = async (text) => {
-    if (!text || !text.trim() || isProcessing) return;
-
-    setIsMobileThreadOpen(true);
-    const userMessageId = `msg_user_${Date.now()}`;
-    const userMsg = {
-      id: userMessageId,
-      sender: 'user',
-      text: text.trim(),
-      timestamp: new Date().toISOString()
-    };
-
-    setMessages((prev) => [...prev, userMsg]);
-    setIsProcessing(true);
-    setLoadingText('Understanding...');
-
-    try {
-      const routeResult = await routeUserMessage(text.trim(), {
-        activePerson,
-        contacts
-      });
-
-      const assistantMessageId = `msg_asst_${Date.now()}`;
-      let assistantMsg = {
-        id: assistantMessageId,
-        sender: 'assistant',
-        text: routeResult.answerText || 'Understood.',
-        timestamp: new Date().toISOString()
-      };
-
-      if (routeResult.intent === 'REMEMBER') {
-        assistantMsg.reviewData = routeResult.data;
-      } else if (routeResult.intent === 'AMBIGUOUS_IDENTITY') {
-        assistantMsg.identityDisambiguation = {
-          targetName: routeResult.targetName,
-          candidates: routeResult.candidates,
-          originalAnalysis: routeResult.data
-        };
-      } else if (routeResult.intent === 'FIND') {
-        assistantMsg.answerData = routeResult.data;
-      } else if (routeResult.intent === 'REMIND') {
-        assistantMsg.reminderData = routeResult.data;
-        if (routeResult.createdCommitment) {
-          setCommitments((prev) => [routeResult.createdCommitment, ...prev]);
-        }
-      } else if (routeResult.intent === 'ACT') {
-        if (routeResult.requiresAction && routeResult.contact) {
-          const c = routeResult.contact;
-          const phone = c.mobile_phone || c.primary_phone;
-          const email = c.primary_email;
-
-          if (routeResult.channel === 'call' && phone) {
-            window.location.href = `tel:${phone.replace(/[^\d+]/g, '')}`;
-          } else if (routeResult.channel === 'sms' && phone) {
-            window.location.href = `sms:${phone.replace(/[^\d+]/g, '')}`;
-          } else if (routeResult.channel === 'whatsapp' && phone) {
-            window.open(`https://wa.me/${phone.replace(/[^\d]/g, '')}`, '_blank', 'noopener,noreferrer');
-          } else if (routeResult.channel === 'email' && email) {
-            window.location.href = `mailto:${email.trim()}`;
-          }
+    const existingConv = conversationsRef.current.find((c) => String(c.contactId) === String(person.id));
+    if (existingConv) {
+      setActiveConversationId(existingConv.id);
+      syncUrlParams(existingConv.id, person.id);
+      try {
+        await loadConversationMessages(existingConv.id, { reset: true });
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          console.warn('Load person conversation failed:', err.message);
         }
       }
-
-      setMessages((prev) => [...prev, assistantMsg]);
-    } catch (err) {
-      console.error('Error handling message:', err);
-      setMessages((prev) => [
-        ...prev,
+    } else {
+      resetThreadMessages();
+      setMessages([
         {
-          id: `msg_err_${Date.now()}`,
+          id: `seed_person_${person.id}`,
           sender: 'assistant',
-          text: `Dossier encountered an issue: ${err.message}. Please try again.`,
+          role: 'assistant',
+          text: `${formatContactName(person)}${person.job_title ? ` — ${person.job_title}` : ''}${person.company_name ? ` at ${person.company_name}` : ''}. Type a note, meeting update, or task about ${person.first_name || 'this contact'} below.`,
           timestamp: new Date().toISOString()
         }
       ]);
-    } finally {
-      setIsProcessing(false);
-      setLoadingText('Thinking...');
+      syncUrlParams(null, person.id);
     }
-  };
+  }, [
+    setActivePerson,
+    loadPersonDetails,
+    conversationsRef,
+    setActiveConversationId,
+    syncUrlParams,
+    loadConversationMessages,
+    resetThreadMessages,
+    setMessages
+  ]);
 
-  // 3. Callback: When ReviewCard confirms & saves facts
-  const handleReviewConfirmed = async (messageId, commitResult) => {
-    const [freshContacts, freshCommitments] = await Promise.all([
-      apiFetch('/contacts').catch(() => []),
-      apiFetch('/commitments').catch(() => [])
-    ]);
+  const handleNewConversation = useCallback(() => {
+    setActiveTab('chat');
+    resetThreadMessages();
+    setActivePerson(null);
+    setIsInfoSheetOpen(false);
+    setIsMobileThreadOpen(true);
+    syncUrlParams(null, null);
+  }, [resetThreadMessages, setActivePerson, syncUrlParams]);
 
-    setContacts(freshContacts || []);
-    setCommitments(freshCommitments || []);
+  // Bootstrap once per authenticated user session
+  const userSessionKey = userProfile?.uid || userProfile?.id || null;
+  useEffect(() => {
+    if (!userSessionKey) {
+      initialBootstrappedUserRef.current = null;
+      return;
+    }
+    if (initialBootstrappedUserRef.current === userSessionKey) return;
+    initialBootstrappedUserRef.current = userSessionKey;
 
-    if (commitResult?.contact_id) {
-      const savedContact = freshContacts.find((c) => c.id === commitResult.contact_id);
-      if (savedContact && activeConversationId === 'global') {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `ack_${Date.now()}`,
-            sender: 'assistant',
-            text: `Saved ${savedContact.first_name} ${savedContact.last_name || ''} to your Dossier relationship memory with verified provenance.`,
-            timestamp: new Date().toISOString()
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await loadWorkspaceBootstrap();
+        if (cancelled || !res) return;
+        const { convList, contactList } = res;
+        const sp = searchParamsRef.current;
+        const paramTab = sp.get('tab');
+        const paramConvId = sp.get('conversationId');
+        const paramContactId = sp.get('contactId');
+
+        if (paramTab && ['chat', 'people', 'todos', 'me'].includes(paramTab)) {
+          setActiveTab(paramTab);
+        }
+
+        if (paramConvId && convList.some((c) => c.id === paramConvId)) {
+          setActiveConversationId(paramConvId);
+          const targetConv = convList.find((c) => c.id === paramConvId);
+          if (targetConv?.contactId) {
+            const linked = contactList.find((c) => String(c.id) === String(targetConv.contactId));
+            if (linked) {
+              setActivePerson(linked);
+              loadPersonDetails(linked.id, linked);
+            }
           }
-        ]);
+          await loadConversationMessages(paramConvId, { reset: true });
+        } else if (paramContactId && contactList.length > 0) {
+          const found = contactList.find((c) => String(c.id) === String(paramContactId));
+          if (found) {
+            setActivePerson(found);
+            loadPersonDetails(found.id, found);
+          }
+        }
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          console.warn('Initial load warning:', err.message);
+        }
       }
-    }
-  };
+    })();
 
-  // 4. Callback: Ambiguity Resolution (Scenario 3: Ambiguous Michael)
-  const handleIdentityCandidateSelected = async (messageId, candidate) => {
-    setIsProcessing(true);
-    setLoadingText(`Attaching note to ${candidate.first_name || candidate.contactName}...`);
+    return () => {
+      cancelled = true;
+    };
+  }, [userSessionKey, loadWorkspaceBootstrap, setActiveConversationId, setActivePerson, loadPersonDetails, loadConversationMessages]);
 
+  const handleRenameConversation = useCallback(async (convId, newTitle) => {
     try {
-      const targetMsg = messages.find((m) => m.id === messageId);
-      const originalAnalysis = targetMsg?.identityDisambiguation?.originalAnalysis;
-
-      if (!originalAnalysis) {
-        throw new Error('Original analysis event lost. Please re-enter your note.');
-      }
-
-      const reviewItems = originalAnalysis.review_items || {};
-
-      const acceptedItems = {
-        interaction: reviewItems.interaction ? {
-          type: reviewItems.interaction.type?.value || 'Meeting',
-          details: reviewItems.interaction.details?.value || null,
-          date: reviewItems.interaction.date?.value || null
-        } : null,
-        commitments: reviewItems.commitments || []
-      };
-
-      await apiFetch('/tell-dossier/commit', {
-        method: 'POST',
-        body: JSON.stringify({
-          input_event_id: originalAnalysis.input_event_id,
-          candidate_fact_id: originalAnalysis.candidate_fact_id,
-          accepted_items: acceptedItems,
-          target_contact_id: candidate.id || candidate.contactId,
-          create_new_contact: false
-        })
+      const updated = await apiFetch(`/conversations/${encodeURIComponent(convId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ title: newTitle })
       });
-
-      setMessages((prev) =>
-        prev.map((m) => {
-          if (m.id === messageId) {
-            return {
-              ...m,
-              identityDisambiguation: null,
-              text: `Ambiguity resolved: Note attached to ${candidate.first_name || candidate.contactName} (${candidate.company_name || candidate.company || 'Pacific VC'}).`
-            };
-          }
-          return m;
-        })
-      );
-
-      const [freshContacts, freshCommitments] = await Promise.all([
-        apiFetch('/contacts').catch(() => []),
-        apiFetch('/commitments').catch(() => [])
-      ]);
-      setContacts(freshContacts || []);
-      setCommitments(freshCommitments || []);
+      setConversations((prev) => prev.map((c) => (c.id === convId ? { ...c, ...updated } : c)));
     } catch (err) {
-      console.error('Ambiguity commit error:', err);
-      alert(`Failed to save: ${err.message}`);
-    } finally {
-      setIsProcessing(false);
+      console.warn('Rename conversation error:', err.message);
     }
-  };
+  }, [setConversations]);
 
-  const handleIdentityCreateNewPerson = async (messageId) => {
-    const targetMsg = messages.find((m) => m.id === messageId);
-    const originalAnalysis = targetMsg?.identityDisambiguation?.originalAnalysis;
-    if (originalAnalysis) {
-      setMessages((prev) =>
-        prev.map((m) => {
-          if (m.id === messageId) {
-            return {
-              ...m,
-              identityDisambiguation: null,
-              reviewData: {
-                ...originalAnalysis,
-                identity_resolution: { decision: 'NEW_PERSON', matched_contact: null }
-              }
-            };
-          }
-          return m;
-        })
-      );
+  const handleArchiveConversation = useCallback(async (convId) => {
+    try {
+      await apiFetch(`/conversations/${encodeURIComponent(convId)}/archive`, {
+        method: 'POST',
+        body: JSON.stringify({ archived: true })
+      });
+      setConversations((prev) => prev.filter((c) => c.id !== convId));
+      if (activeConversationId === convId) {
+        handleNewConversation();
+      }
+    } catch (err) {
+      console.warn('Archive conversation error:', err.message);
     }
-  };
+  }, [setConversations, activeConversationId, handleNewConversation]);
 
-  const handleReplyMessage = (msg) => {};
-
-  const handleRemindMeFromMessage = (msg) => {
-    handleSendMessage(`Remind me about: ${msg.text}`);
-  };
-
-  const handleStarMessage = (msgId) => {
-    setMessages((prev) =>
-      prev.map((m) => (m.id === msgId ? { ...m, isStarred: !m.isStarred } : m))
-    );
-  };
-
-  const handleDeleteMessage = (msgId) => {
-    const deleted = messages.find((m) => m.id === msgId);
-    setMessages((prev) => prev.filter((m) => m.id !== msgId));
-    setUndoToast({
-      message: 'Message removed from thread',
-      onUndo: () => setMessages((prev) => [...prev, deleted])
-    });
-    setTimeout(() => setUndoToast(null), 5000);
-  };
-
-  const handleLogout = async () => {
+  const handleLogout = useCallback(async () => {
+    setIsInfoSheetOpen(false);
+    setIsNewContactModalOpen(false);
     try {
       await logout();
     } catch (err) {
-      console.warn('Logout error:', err.message);
-    } finally {
+      console.warn('Logout error:', err?.message || err);
+    }
+    if (typeof window !== 'undefined') {
+      window.location.replace('/');
+    } else {
       router.replace('/');
     }
-  };
+  }, [logout, router]);
 
-  const handleContactCreated = async (newContact) => {
-    // 1. Optimistically add to state
-    setContacts((prev) => [newContact, ...prev.filter((c) => c.id !== newContact.id)]);
+  const handleContactCreated = useCallback(async (newContact) => {
+    upsertContact(newContact);
     setActiveTab('chat');
-    handleSelectConversation(newContact.id, newContact);
-    setMessages([
-      {
-        id: `welcome_${Date.now()}`,
-        sender: 'assistant',
-        text: `Created contact ${newContact.first_name || ''} ${newContact.last_name || ''}${newContact.company_name ? ` (${newContact.company_name})` : ''}. Type a note to record a meeting, schedule follow-ups, or add key details.`,
-        timestamp: new Date().toISOString()
-      }
-    ]);
+    await handleSelectPerson(newContact, true);
+  }, [upsertContact, handleSelectPerson]);
 
-    // 2. Fetch fresh contacts list from backend to guarantee 100% authoritative sync
-    try {
-      const freshContacts = await apiFetch('/contacts');
-      if (freshContacts && Array.isArray(freshContacts)) {
-        setContacts(freshContacts);
-        const found = freshContacts.find((c) => c.id === newContact.id);
-        if (found) {
-          setActivePerson(found);
-        }
-      }
-    } catch (err) {
-      console.warn('Sync fresh contacts error:', err);
+  const handleTabChange = useCallback((tab) => {
+    setActiveTab(tab);
+    setIsMobileThreadOpen(false);
+  }, []);
+
+  const handleOpenWorkspaceHome = useCallback(() => {
+    setActiveTab('chat');
+    setIsMobileThreadOpen(false);
+  }, []);
+
+  const handleBackToChats = useCallback(() => {
+    setActiveTab('chat');
+    setIsMobileThreadOpen(false);
+  }, []);
+
+  const handleSelectPersonFromList = useCallback((c) => {
+    setActiveTab('chat');
+    handleSelectPerson(c, true);
+  }, [handleSelectPerson]);
+
+  const handleViewPersonDetails = useCallback((c) => {
+    setActivePerson(c);
+    loadPersonDetails(c.id, c);
+    setIsInfoSheetOpen(true);
+  }, [setActivePerson, loadPersonDetails]);
+
+  const handleOpenAddContact = useCallback(() => setIsNewContactModalOpen(true), []);
+  const handleCloseAddContact = useCallback(() => setIsNewContactModalOpen(false), []);
+  const handleOpenInfoSheet = useCallback(() => setIsInfoSheetOpen(true), []);
+  const handleCloseInfoSheet = useCallback(() => setIsInfoSheetOpen(false), []);
+  const handleBackToList = useCallback(() => setIsMobileThreadOpen(false), []);
+
+  const handleCommitmentCreated = useCallback((created) => {
+    upsertCommitment(created);
+  }, [upsertCommitment]);
+
+  const handleCommitmentUpdated = useCallback((updated) => {
+    setCommitments((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+  }, [setCommitments]);
+
+  const handleCommitmentDeleted = useCallback((cmId) => {
+    setCommitments((prev) => prev.filter((c) => c.id !== cmId));
+  }, [setCommitments]);
+
+  const handleOpenPersonRef = useCallback((contactRef) => {
+    const found = contactsRef.current.find((c) => String(c.id) === String(contactRef.id));
+    setActiveTab('chat');
+    handleSelectPerson(found || contactRef, true);
+  }, [contactsRef, handleSelectPerson]);
+
+  const handleOpenPersonInThread = useCallback((c) => {
+    const found = contactsRef.current.find((cand) => String(cand.id) === String(c.id));
+    handleSelectPerson(found || c, true);
+  }, [contactsRef, handleSelectPerson]);
+
+  const handleViewTodos = useCallback(() => {
+    setActiveTab('todos');
+    setIsMobileThreadOpen(false);
+  }, []);
+
+  const handleClarificationSelect = useCallback((choice) => {
+    handleSendMessage(`Tell me about ${choice.name || choice.contactName}`);
+  }, [handleSendMessage]);
+
+  const handleUserUpdated = useCallback(async () => {
+    if (refreshProfile) await refreshProfile();
+  }, [refreshProfile]);
+
+  const handleContactUpdated = useCallback((updated) => {
+    setActivePerson(updated);
+    upsertContact(updated);
+  }, [setActivePerson, upsertContact]);
+
+  const handleContactDeleted = useCallback((deletedId) => {
+    setContacts((prev) => prev.filter((c) => String(c.id) !== String(deletedId)));
+    setIsInfoSheetOpen(false);
+    handleNewConversation();
+  }, [setContacts, handleNewConversation]);
+
+  const handleInteractionAdded = useCallback(() => {
+    if (activePerson?.id) {
+      loadPersonDetails(activePerson.id, activePerson);
     }
-  };
+  }, [activePerson, loadPersonDetails]);
 
-  const openTodosCount = commitments.filter((c) => c.status === 'OPEN').length;
+  const handleUndoToastAction = useCallback(() => {
+    undoToast?.onUndo();
+    clearUndoToast();
+  }, [undoToast, clearUndoToast]);
 
-  // =========================================================================
-  // LEFT PANE CONTENT
-  // =========================================================================
-  const leftPane = (
-    <>
-      {activeTab === 'people' ? (
-        <PeopleDirectory
-          contacts={contacts}
-          selectedContactId={activePerson?.id}
-          onSelectPerson={(c) => {
-            setActiveTab('chat');
-            setIsMobileThreadOpen(true);
-            handleSelectConversation(c.id, c, true);
-          }}
-          onAddNewContact={() => {
-            setIsNewContactModalOpen(true);
-          }}
-        />
-      ) : (
-        <ConversationList
-          contacts={contacts}
-          recentInteractions={interactions}
-          activeConversationId={activeConversationId}
-          onSelectConversation={(id, person) => handleSelectConversation(id, person, true)}
-          onNewEntry={() => {
-            setIsNewContactModalOpen(true);
-          }}
-          onQuickMessage={(text) => {
-            handleSendMessage(text);
-            setIsMobileThreadOpen(true);
-          }}
-        />
-      )}
-    </>
+  const emptySuggestedPills = useMemo(() => [], []);
+
+  const leftPane = activeTab === 'people' ? (
+    <PeopleDirectory
+      contacts={contacts}
+      selectedContactId={activePerson?.id}
+      onSelectPerson={handleSelectPersonFromList}
+      onViewDetails={handleViewPersonDetails}
+      onAddNewContact={handleOpenAddContact}
+      onBackToChats={handleBackToChats}
+    />
+  ) : (
+    <ConversationList
+      conversations={conversations}
+      activeConversationId={activeConversationId}
+      activeContactId={activePerson?.id || null}
+      onSelectConversation={handleSelectConversation}
+      onNewConversation={handleNewConversation}
+      onRenameConversation={handleRenameConversation}
+      onArchiveConversation={handleArchiveConversation}
+    />
   );
 
-  // =========================================================================
-  // RIGHT PANE CONTENT
-  // =========================================================================
   let rightPane = null;
-
   if (activeTab === 'todos') {
     rightPane = (
       <TodoModule
         commitments={commitments}
-        onCommitmentUpdated={(updated) => {
-          setCommitments((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-        }}
-        onCommitmentDeleted={(cmId) => {
-          setCommitments((prev) => prev.filter((c) => c.id !== cmId));
-        }}
-        onOpenPerson={(contactRef) => {
-          const found = contacts.find((c) => c.id === contactRef.id);
-          setActiveTab('chat');
-          setIsMobileThreadOpen(true);
-          handleSelectConversation(contactRef.id, found || contactRef, true);
-        }}
+        contacts={contacts}
+        onCommitmentCreated={handleCommitmentCreated}
+        onCommitmentUpdated={handleCommitmentUpdated}
+        onCommitmentDeleted={handleCommitmentDeleted}
+        onOpenPerson={handleOpenPersonRef}
+        onBackToChats={handleBackToChats}
       />
     );
   } else if (activeTab === 'me') {
     rightPane = (
       <ProfileModule
-        user={user}
+        user={userProfile}
+        onUserUpdated={handleUserUpdated}
+        onBackToChats={handleBackToChats}
         onLogout={handleLogout}
       />
     );
   } else {
     rightPane = (
       <div className="flex flex-col h-full overflow-hidden relative">
-        {/* Header */}
         <ConversationHeader
           activePerson={activePerson}
-          onBackToGlobal={() => handleSelectConversation('global', null, false)}
-          onBackToList={() => setIsMobileThreadOpen(false)}
-          onOpenInfoSheet={() => setIsInfoSheetOpen(true)}
+          onBackToGlobal={handleNewConversation}
+          onBackToList={handleBackToList}
+          onOpenInfoSheet={handleOpenInfoSheet}
         />
 
-        {/* Chat Thread */}
         <ChatThread
           messages={messages}
           loading={isProcessing}
@@ -512,66 +477,37 @@ function DashboardContent() {
               ? `Capture interactions, record meetings, or ask questions about ${activePerson.first_name}.`
               : 'Open Dossier, type one sentence about anyone you met, and get useful relationship intelligence.'
           }
-          suggestedPills={activePerson ? [] : suggestedPills}
+          suggestedPills={activePerson ? emptySuggestedPills : suggestedPills}
+          hasMoreMessages={hasMoreMessages}
+          loadingMore={loadingMoreMessages}
+          loadingThread={isLoadingThread}
+          onLoadMore={handleLoadMoreMessages}
           onPillClick={handleSendMessage}
-          onReply={handleReplyMessage}
           onRemindMe={handleRemindMeFromMessage}
           onStar={handleStarMessage}
           onDelete={handleDeleteMessage}
+          onRetryMessage={handleRetryMessage}
+          onConfirmAction={handleConfirmAction}
+          onViewTask={handleViewTodos}
           onReviewConfirmed={handleReviewConfirmed}
-          onReminderConfirmed={(newCm) => {
-            setCommitments((prev) => [newCm, ...prev]);
-          }}
+          onReminderConfirmed={handleCommitmentCreated}
           onIdentityCandidateSelected={handleIdentityCandidateSelected}
           onIdentityCreateNewPerson={handleIdentityCreateNewPerson}
-          onOpenPerson={(c) => {
-            const found = contacts.find((cand) => cand.id === c.id);
-            handleSelectConversation(c.id, found || c, true);
-          }}
-          onClarificationSelect={(choice) => {
-            handleSendMessage(`Tell me about ${choice.name || choice.contactName}`);
-          }}
+          onOpenPerson={handleOpenPersonInThread}
+          onClarificationSelect={handleClarificationSelect}
         />
 
-        {/* Fixed Universal Composer */}
         <MessageComposer
           onSendMessage={handleSendMessage}
           loading={isProcessing}
-          suggestedPrompts={activePerson ? [] : suggestedPills.slice(0, 3)}
+          suggestedPrompts={activePerson ? emptySuggestedPills : topSuggestedPrompts}
         />
 
-        {/* Slide-out Contact Info Sheet */}
-        {activePerson && (
-          <ContactInfoSheet
-            contact={activePerson}
-            sources={personSources}
-            interactions={personInteractions}
-            history={personHistory}
-            isOpen={isInfoSheetOpen}
-            onClose={() => setIsInfoSheetOpen(false)}
-            onContactUpdated={(updated) => {
-              setActivePerson(updated);
-              setContacts((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-            }}
-          />
-        )}
-
-        {/* Undo Toast */}
-        {undoToast && (
-          <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-xl flex items-center space-x-3 text-xs animate-in fade-in slide-in-from-bottom-2 duration-150">
-            <span>{undoToast.message}</span>
-            <button
-              type="button"
-              onClick={() => {
-                undoToast.onUndo();
-                setUndoToast(null);
-              }}
-              className="text-indigo-400 hover:text-indigo-300 font-bold underline"
-            >
-              Undo
-            </button>
-          </div>
-        )}
+        <ToastNotification
+          message={undoToast?.message}
+          actionLabel="Undo"
+          onAction={handleUndoToastAction}
+        />
       </div>
     );
   }
@@ -580,23 +516,37 @@ function DashboardContent() {
     <>
       <AppLayout
         activeTab={activeTab}
-        onTabChange={(tab) => {
-          setActiveTab(tab);
-          setIsMobileThreadOpen(false);
-          if (tab === 'chat') {
-            handleSelectConversation('global', null, false);
-          }
-        }}
+        onTabChange={handleTabChange}
+        onOpenWorkspaceHome={handleOpenWorkspaceHome}
+        onOpenDossierNewChat={handleNewConversation}
+        isDossierNewChatActive={
+          activeTab === 'chat' && !activePerson && (!activeConversationId || activeConversationId === 'new')
+        }
         unreadTodosCount={openTodosCount}
-        user={user}
+        user={userProfile}
         leftPaneContent={leftPane}
         rightPaneContent={rightPane}
         isMobileThreadOpen={isMobileThreadOpen}
       />
 
+      {activePerson && (
+        <ContactInfoSheet
+          contact={activePerson}
+          sources={personSources}
+          interactions={personInteractions}
+          history={personHistory}
+          memories={personMemories}
+          isOpen={isInfoSheetOpen}
+          onClose={handleCloseInfoSheet}
+          onContactUpdated={handleContactUpdated}
+          onContactDeleted={handleContactDeleted}
+          onInteractionAdded={handleInteractionAdded}
+        />
+      )}
+
       <NewContactModal
         isOpen={isNewContactModalOpen}
-        onClose={() => setIsNewContactModalOpen(false)}
+        onClose={handleCloseAddContact}
         onContactCreated={handleContactCreated}
       />
     </>
@@ -607,12 +557,12 @@ export default function DashboardPage() {
   return (
     <ProtectedRoute>
       <Suspense fallback={
-        <div className="h-screen w-screen flex items-center justify-center bg-slate-50">
-          <div className="flex flex-col items-center space-y-2">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-bold text-lg animate-pulse">
+        <div className="h-[100dvh] w-screen flex items-center justify-center bg-[#F8FAFC]">
+          <div className="flex flex-col items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-[#0F2A4A] text-white flex items-center justify-center font-bold text-base animate-pulse">
               D
             </div>
-            <span className="text-xs font-semibold text-slate-500">Loading Dossier Workspace...</span>
+            <span className="text-[12.5px] font-medium text-[#475569]">Loading Dossier...</span>
           </div>
         </div>
       }>

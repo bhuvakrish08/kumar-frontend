@@ -4,28 +4,29 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import ForgotPasswordModal from '@/components/ForgotPasswordModal';
+import { EyeIcon, EyeOffIcon, CheckIcon } from '@/components/common/Icons';
+
+const INPUT_CLASS =
+  'w-full h-11 rounded-[10px] border border-[#E2E8F0] bg-white px-3.5 text-[14px] text-[#0F172A] placeholder-[#94A3B8] focus:border-[#0F2A4A] focus:ring-2 focus:ring-[#0F2A4A]/15 focus:outline-none transition disabled:bg-[#F8FAFC] disabled:text-[#94A3B8]';
 
 export default function LoginPage() {
   const router = useRouter();
   const { userProfile, loading: authLoading, login, register } = useAuth();
 
-  // Mode: 'login' or 'register'
-  const [mode, setMode] = useState('login');
-
-  // Form State
+  const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [regUsername, setRegUsername] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
-  const [mobileNo, setMobileNo] = useState('');
 
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
 
-  // Redirect authenticated users cleanly & preload dashboard bundle
   useEffect(() => {
     router.prefetch('/dashboard');
     if (!authLoading && userProfile) {
@@ -33,13 +34,11 @@ export default function LoginPage() {
     }
   }, [authLoading, userProfile, router]);
 
-  // Switch between Login and Register modes
   function switchMode(newMode) {
     setMode(newMode);
     setError('');
   }
 
-  // Handle Login Submission via Firebase Client SDK -> Backend /auth/me verification
   async function handleLogin(e) {
     e.preventDefault();
     if (loading) return;
@@ -63,10 +62,7 @@ export default function LoginPage() {
       isNavigating = true;
       router.replace('/dashboard');
     } catch (err) {
-      setError(
-        err?.message ||
-        'Invalid email or password. Please try again.'
-      );
+      setError(err?.message || 'Invalid email or password. Please try again.');
     } finally {
       if (!isNavigating) {
         setLoading(false);
@@ -74,25 +70,24 @@ export default function LoginPage() {
     }
   }
 
-  // Handle Register Submission via Firebase Client SDK + Backend Firestore Profile Sync
   async function handleRegister(e) {
     e.preventDefault();
     if (loading) return;
 
-    if (!regUsername.trim()) {
-      setError('Please enter a username');
+    if (!fullName.trim()) {
+      setError('Please enter your full name.');
       return;
     }
     if (!email.trim()) {
-      setError('Please enter your email address');
-      return;
-    }
-    if (!mobileNo.trim()) {
-      setError('Please enter your mobile number');
+      setError('Please enter your email address.');
       return;
     }
     if (!password || password.length < 10) {
-      setError('Password must be at least 10 characters long');
+      setError('Password must be at least 10 characters long.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
       return;
     }
 
@@ -102,11 +97,10 @@ export default function LoginPage() {
 
     try {
       const profile = await register({
-        username: regUsername.trim(),
         email: email.trim(),
-        mobile_no: mobileNo.trim(),
         password,
-        name: regUsername.trim(),
+        full_name: fullName.trim(),
+        name: fullName.trim()
       });
 
       if (!profile) {
@@ -117,10 +111,7 @@ export default function LoginPage() {
       router.replace('/dashboard');
     } catch (err) {
       console.error('Registration error:', err);
-      setError(
-        err?.message ||
-        'Registration failed. Please check your information and try again.'
-      );
+      setError(err?.message || 'Registration failed. Please check your details and try again.');
     } finally {
       if (!isNavigating) {
         setLoading(false);
@@ -129,115 +120,66 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="login-wrap">
-      <div className="card login" style={{ maxWidth: '440px', width: '100%' }}>
-
-        {/* Brand Header */}
-        <div style={{ textAlign: 'center', marginBottom: '20px' }}>
-          <div
-            className="brand-icon"
-            style={{
-              width: '56px',
-              height: '56px',
-              fontSize: '28px',
-              margin: '0 auto 12px auto',
-              borderRadius: 'var(--radius-lg)',
-            }}
-          >
+    <main className="min-h-[100dvh] w-full bg-[#F8FAFC] flex items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-[400px] bg-white rounded-2xl border border-[#E2E8F0] p-6 sm:p-8 shadow-xs">
+        {/* Minimal Brand Header */}
+        <div className="text-center mb-6">
+          <div className="w-10 h-10 rounded-xl bg-[#0F2A4A] text-white flex items-center justify-center font-bold text-[16px] mx-auto mb-3">
             D
           </div>
-
-          <h1 className="brand" style={{ fontSize: '26px', marginBottom: '4px' }}>
+          <h1 className="text-[20px] font-semibold text-[#0F172A] tracking-[-0.02em]">
             Dossier
           </h1>
-
-          <p className="subtle" style={{ fontSize: '0.9rem' }}>
-            {mode === 'login'
-              ? 'Sign in to your relationship memory'
-              : 'Create a new account to get started'}
+          <p className="text-[13px] text-[#64748B] mt-1">
+            {mode === 'login' ? 'Sign in to your account' : 'Create a new account'}
           </p>
         </div>
 
-        {/* Navigation Tabs for Sign In / Register */}
-        <div
-          style={{
-            display: 'flex',
-            borderBottom: '2px solid var(--line, #e2e8f0)',
-            marginBottom: '20px',
-          }}
-        >
+        {/* Simple Tab Bar */}
+        <div className="grid grid-cols-2 border-b border-[#E2E8F0] mb-5">
           <button
             type="button"
             onClick={() => switchMode('login')}
-            style={{
-              flex: 1,
-              padding: '10px',
-              fontWeight: 600,
-              fontSize: '0.95rem',
-              border: 'none',
-              background: 'none',
-              cursor: 'pointer',
-              color: mode === 'login' ? 'var(--primary, #2563eb)' : 'var(--muted, #64748b)',
-              borderBottom: mode === 'login' ? '2px solid var(--primary, #2563eb)' : '2px solid transparent',
-              marginBottom: '-2px',
-              transition: 'all 0.15s ease',
-            }}
+            className={`pb-2.5 text-[13.5px] font-medium border-b-2 transition-colors ${
+              mode === 'login'
+                ? 'border-[#0F2A4A] text-[#0F2A4A] font-semibold'
+                : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
+            }`}
           >
             Sign In
           </button>
           <button
             type="button"
             onClick={() => switchMode('register')}
-            style={{
-              flex: 1,
-              padding: '10px',
-              fontWeight: 600,
-              fontSize: '0.95rem',
-              border: 'none',
-              background: 'none',
-              cursor: 'pointer',
-              color: mode === 'register' ? 'var(--primary, #2563eb)' : 'var(--muted, #64748b)',
-              borderBottom: mode === 'register' ? '2px solid var(--primary, #2563eb)' : '2px solid transparent',
-              marginBottom: '-2px',
-              transition: 'all 0.15s ease',
-            }}
+            className={`pb-2.5 text-[13.5px] font-medium border-b-2 transition-colors ${
+              mode === 'register'
+                ? 'border-[#0F2A4A] text-[#0F2A4A] font-semibold'
+                : 'border-transparent text-[#64748B] hover:text-[#0F172A]'
+            }`}
           >
             Register
           </button>
         </div>
 
-        {/* Error Alert */}
         {error && (
-          <div className="error" style={{ marginBottom: '16px' }}>
+          <div className="mb-4 p-3 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] text-[12.5px] font-medium">
             {error}
           </div>
         )}
 
-        {/* Success Alert (e.g. after password reset) */}
         {successMsg && (
-          <div style={{
-            background: 'rgba(34, 197, 94, 0.1)',
-            color: '#15803d',
-            border: '1px solid rgba(34, 197, 94, 0.25)',
-            padding: '10px 14px',
-            borderRadius: '8px',
-            fontSize: '0.88rem',
-            marginBottom: '16px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px'
-          }}>
-            <span>✓</span>
+          <div className="mb-4 p-3 rounded-[10px] bg-[#F3F4F6] border border-[#D1D5DB] text-[#111111] text-[12.5px] font-medium flex items-center gap-2">
+            <CheckIcon className="w-4 h-4 shrink-0" />
             <span>{successMsg}</span>
           </div>
         )}
 
-        {/* SIGN IN FORM */}
         {mode === 'login' ? (
-          <form onSubmit={handleLogin} className="grid" style={{ gap: '16px' }}>
-            {/* Email Address */}
-            <div className="field">
-              <label>Email Address</label>
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="block text-[12px] font-medium text-[#52525B]">
+                Email Address
+              </label>
               <input
                 type="email"
                 name="email"
@@ -251,13 +193,24 @@ export default function LoginPage() {
                 required
                 autoFocus
                 disabled={loading}
+                className={INPUT_CLASS}
               />
             </div>
 
-            {/* Password */}
-            <div className="field">
-              <label>Password</label>
-              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="block text-[12px] font-medium text-[#52525B]">
+                  Password
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setIsForgotPasswordOpen(true)}
+                  className="text-[12px] font-medium text-[#0F2A4A] hover:underline"
+                >
+                  Forgot password?
+                </button>
+              </div>
+              <div className="relative flex items-center">
                 <input
                   type={showPassword ? 'text' : 'password'}
                   name="password"
@@ -270,103 +223,68 @@ export default function LoginPage() {
                   placeholder="Enter your password"
                   required
                   disabled={loading}
-                  style={{ paddingRight: '44px' }}
+                  className={`${INPUT_CLASS} pr-10`}
                 />
-
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   disabled={loading}
-                  title={showPassword ? 'Hide password' : 'Show password'}
-                  style={{
-                    position: 'absolute', right: '12px', background: 'none',
-                    border: 'none', color: 'var(--muted)', cursor: loading ? 'not-allowed' : 'pointer',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '4px'
-                  }}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 p-1.5 rounded-lg text-[#9CA3AF] hover:text-[#111111] transition-colors"
                 >
-                  {showPassword ? (
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
-                      <line x1="1" y1="1" x2="23" y2="23" />
-                    </svg>
-                  ) : (
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                      <circle cx="12" cy="12" r="3" />
-                    </svg>
-                  )}
-                </button>
-              </div>
-
-              {/* Forgot Password Link below Password input */}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '6px' }}>
-                <button
-                  type="button"
-                  onClick={() => setIsForgotPasswordOpen(true)}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    padding: 0,
-                    color: 'var(--primary, #2563eb)',
-                    fontSize: '0.85rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  Forgot Password?
+                  {showPassword ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
                 </button>
               </div>
             </div>
 
-            {/* Login Submit Button */}
             <button
-              className="btn primary"
               type="submit"
               disabled={loading}
-              style={{ width: '100%', padding: '12px', marginTop: '8px', fontSize: '1rem', fontWeight: 600 }}
+              className="w-full h-11 rounded-[10px] bg-[#0F2A4A] hover:bg-[#0A1E36] disabled:bg-[#E2E8F0] text-white disabled:text-[#94A3B8] font-medium text-[14px] flex items-center justify-center gap-2 transition-colors"
             >
-              {loading ? 'Signing in...' : 'Sign In'}
+              {loading && (
+                <span className="w-4 h-4 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+              )}
+              <span>{loading ? 'Signing in...' : 'Sign In'}</span>
             </button>
 
-            {/* Register Action Button / Link */}
-            <div style={{ textAlign: 'center', marginTop: '16px', paddingTop: '16px', borderTop: '1px solid var(--line, #e2e8f0)' }}>
-              <p style={{ margin: '0 0 8px 0', fontSize: '0.9rem', color: 'var(--ink-secondary, #64748b)' }}>
-                Don't have an account yet?
-              </p>
+            <div className="pt-4 border-t border-[#F1F5F9] text-center">
+              <span className="text-[12.5px] text-[#64748B]">Don&apos;t have an account? </span>
               <button
                 type="button"
                 onClick={() => switchMode('register')}
-                className="btn secondary"
-                style={{ width: '100%', padding: '10px', fontSize: '0.95rem', fontWeight: 600 }}
+                className="text-[12.5px] font-semibold text-[#0F2A4A] hover:underline"
               >
-                Register / Create New Account
+                Create account
               </button>
             </div>
           </form>
         ) : (
-          /* REGISTRATION FORM */
-          <form onSubmit={handleRegister} className="grid" style={{ gap: '14px' }}>
-            {/* Username */}
-            <div className="field">
-              <label>Username <span style={{ color: 'var(--danger, #dc2626)' }}>*</span></label>
+          <form onSubmit={handleRegister} className="space-y-3.5">
+            <div className="space-y-1.5">
+              <label className="block text-[12px] font-medium text-[#52525B]">
+                Full Name <span className="text-[#DC2626]">*</span>
+              </label>
               <input
                 type="text"
-                name="reg_username"
-                value={regUsername}
+                name="full_name"
+                value={fullName}
                 onChange={(e) => {
-                  setRegUsername(e.target.value);
+                  setFullName(e.target.value);
                   if (error) setError('');
                 }}
-                placeholder="e.g. johnadams"
+                placeholder="John Adams"
                 required
                 autoFocus
                 disabled={loading}
+                className={INPUT_CLASS}
               />
             </div>
 
-            {/* Email */}
-            <div className="field">
-              <label>Email Address <span style={{ color: 'var(--danger, #dc2626)' }}>*</span></label>
+            <div className="space-y-1.5">
+              <label className="block text-[12px] font-medium text-[#52525B]">
+                Email Address <span className="text-[#DC2626]">*</span>
+              </label>
               <input
                 type="email"
                 name="email"
@@ -375,33 +293,18 @@ export default function LoginPage() {
                   setEmail(e.target.value);
                   if (error) setError('');
                 }}
-                placeholder="john.adams@example.com"
+                placeholder="you@example.com"
                 required
                 disabled={loading}
+                className={INPUT_CLASS}
               />
             </div>
 
-            {/* Mobile Number */}
-            <div className="field">
-              <label>Mobile Number <span style={{ color: 'var(--danger, #dc2626)' }}>*</span></label>
-              <input
-                type="tel"
-                name="mobile_no"
-                value={mobileNo}
-                onChange={(e) => {
-                  setMobileNo(e.target.value);
-                  if (error) setError('');
-                }}
-                placeholder="+1 (914) 555-0100"
-                required
-                disabled={loading}
-              />
-            </div>
-
-            {/* Password */}
-            <div className="field">
-              <label style={{ margin: 0 }}>Password <span style={{ color: 'var(--danger, #dc2626)' }}>*</span></label>
-              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+            <div className="space-y-1.5">
+              <label className="block text-[12px] font-medium text-[#52525B]">
+                Password <span className="text-[#DC2626]">*</span>
+              </label>
+              <div className="relative flex items-center">
                 <input
                   type={showPassword ? 'text' : 'password'}
                   name="password"
@@ -410,67 +313,86 @@ export default function LoginPage() {
                     setPassword(e.target.value);
                     if (error) setError('');
                   }}
-                  placeholder="Create a password"
+                  placeholder="Minimum 10 characters"
                   required
                   disabled={loading}
-                  style={{ paddingRight: '44px' }}
+                  className={`${INPUT_CLASS} pr-10`}
                 />
-
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   disabled={loading}
-                  title={showPassword ? 'Hide password' : 'Show password'}
-                  style={{
-                    position: 'absolute', right: '12px', background: 'none',
-                    border: 'none', color: 'var(--muted)', cursor: loading ? 'not-allowed' : 'pointer',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '4px'
-                  }}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 p-1.5 rounded-lg text-[#9CA3AF] hover:text-[#111111] transition-colors"
                 >
-                  {showPassword ? (
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
-                      <line x1="1" y1="1" x2="23" y2="23" />
-                    </svg>
-                  ) : (
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                      <circle cx="12" cy="12" r="3" />
-                    </svg>
-                  )}
+                  {showPassword ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
                 </button>
               </div>
+              {password && password.length < 10 && (
+                <p className="text-[11.5px] text-[#6B7280]">
+                  At least 10 characters required ({password.length}/10).
+                </p>
+              )}
             </div>
 
-            {/* Register Submit Button */}
+            <div className="space-y-1.5">
+              <label className="block text-[12px] font-medium text-[#52525B]">
+                Confirm Password <span className="text-[#DC2626]">*</span>
+              </label>
+              <div className="relative flex items-center">
+                <input
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  name="confirm_password"
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    if (error) setError('');
+                  }}
+                  placeholder="Re-enter your password"
+                  required
+                  disabled={loading}
+                  className={`${INPUT_CLASS} pr-10`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  disabled={loading}
+                  aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                  className="absolute right-2.5 p-1.5 rounded-lg text-[#9CA3AF] hover:text-[#111111] transition-colors"
+                >
+                  {showConfirmPassword ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
+                </button>
+              </div>
+              {confirmPassword && password !== confirmPassword && (
+                <p className="text-[11.5px] text-[#DC2626]">Passwords do not match.</p>
+              )}
+            </div>
+
             <button
-              className="btn primary"
               type="submit"
               disabled={loading}
-              style={{ width: '100%', padding: '12px', marginTop: '8px', fontSize: '1rem', fontWeight: 600 }}
+              className="w-full h-11 rounded-[10px] bg-[#0F2A4A] hover:bg-[#0A1E36] disabled:bg-[#E2E8F0] text-white disabled:text-[#94A3B8] font-medium text-[14px] flex items-center justify-center gap-2 transition-colors mt-1"
             >
-              {loading ? 'Registering...' : 'Create Account & Sign In'}
+              {loading && (
+                <span className="w-4 h-4 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+              )}
+              <span>{loading ? 'Creating account...' : 'Create Account'}</span>
             </button>
 
-            {/* Sign In Back Link */}
-            <div style={{ textAlign: 'center', marginTop: '16px', paddingTop: '16px', borderTop: '1px solid var(--line, #e2e8f0)' }}>
-              <p style={{ margin: '0 0 8px 0', fontSize: '0.9rem', color: 'var(--ink-secondary, #64748b)' }}>
-                Already have an account?
-              </p>
+            <div className="pt-4 border-t border-[#F1F5F9] text-center">
+              <span className="text-[12.5px] text-[#64748B]">Already have an account? </span>
               <button
                 type="button"
                 onClick={() => switchMode('login')}
-                className="btn secondary"
-                style={{ width: '100%', padding: '10px', fontSize: '0.95rem', fontWeight: 600 }}
+                className="text-[12.5px] font-semibold text-[#0F2A4A] hover:underline"
               >
-                Sign In to Existing Account
+                Sign In
               </button>
             </div>
           </form>
         )}
       </div>
 
-      {/* Forgot Password Firebase Reset Modal */}
       <ForgotPasswordModal
         isOpen={isForgotPasswordOpen}
         onClose={() => setIsForgotPasswordOpen(false)}

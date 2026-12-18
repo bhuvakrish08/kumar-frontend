@@ -2,15 +2,17 @@
 
 import { useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
+import { Modal } from './ui/Overlay';
+import { FormField } from './ui/FormControls';
+import { PrimaryButton, SecondaryButton } from './ui/Button';
+import { CheckIcon } from './common/Icons';
 
 export default function ForgotPasswordModal({ isOpen, onClose, onPasswordResetSuccess }) {
   const { sendPasswordReset } = useAuth();
-  const [step, setStep] = useState('email'); // 'email' | 'sent'
+  const [step, setStep] = useState('email');
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-
-  if (!isOpen) return null;
 
   function handleClose() {
     setStep('email');
@@ -40,49 +42,23 @@ export default function ForgotPasswordModal({ isOpen, onClose, onPasswordResetSu
   }
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        backgroundColor: 'rgba(15, 23, 42, 0.5)',
-        backdropFilter: 'blur(4px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 9999,
-        padding: '16px'
-      }}
-      onClick={handleClose}
+    <Modal
+      isOpen={isOpen}
+      onClose={handleClose}
+      maxWidth="max-w-[400px]"
+      title="Reset password"
+      subtitle="Enter your email to receive a reset link"
     >
-      <div
-        className="card"
-        style={{ maxWidth: '420px', width: '100%', padding: '24px' }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-          <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700 }}>Reset Password</h3>
-          <button
-            type="button"
-            onClick={handleClose}
-            style={{ background: 'none', border: 'none', fontSize: '1.2rem', cursor: 'pointer', color: '#64748b' }}
-          >
-            ✕
-          </button>
-        </div>
-
+      <div className="p-5 space-y-4">
         {error && (
-          <div className="error" style={{ marginBottom: '12px' }}>
+          <div className="p-3 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] text-[12.5px] font-medium">
             {error}
           </div>
         )}
 
         {step === 'email' ? (
-          <form onSubmit={handleSendResetEmail} className="grid" style={{ gap: '14px' }}>
-            <p className="subtle" style={{ margin: 0, fontSize: '0.88rem' }}>
-              Enter your registered email address to receive a Firebase password reset link.
-            </p>
-            <div className="field">
-              <label>Email Address</label>
+          <form onSubmit={handleSendResetEmail} className="space-y-4">
+            <FormField label="Email Address" required>
               <input
                 type="email"
                 value={email}
@@ -94,37 +70,40 @@ export default function ForgotPasswordModal({ isOpen, onClose, onPasswordResetSu
                 required
                 autoFocus
                 disabled={loading}
+                className="w-full h-11 px-3.5 bg-white border border-[#E2E8F0] rounded-[10px] text-[13.5px] text-[#0F172A] placeholder-[#94A3B8] focus:border-[#0F2A4A] focus:ring-2 focus:ring-[#0F2A4A]/10 focus:outline-none transition"
               />
-            </div>
-            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
-              <button type="button" className="btn" onClick={handleClose} disabled={loading}>
+            </FormField>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#F1F5F9]">
+              <SecondaryButton onClick={handleClose} disabled={loading}>
                 Cancel
-              </button>
-              <button type="submit" className="btn primary" disabled={loading}>
-                {loading ? 'Sending...' : 'Send Reset Link'}
-              </button>
+              </SecondaryButton>
+              <PrimaryButton type="submit" loading={loading}>
+                Send Reset Link
+              </PrimaryButton>
             </div>
           </form>
         ) : (
-          <div className="grid" style={{ gap: '14px' }}>
-            <p style={{ margin: 0, fontSize: '0.92rem', color: '#15803d', fontWeight: 600 }}>
-              If an account exists for {email.trim()}, Firebase Authentication has sent a password reset link. Check your inbox and follow the link to choose a new password.
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                className="btn primary"
+          <div className="space-y-4">
+            <div className="p-3.5 rounded-xl bg-[#F1F5F9] border border-[#E2E8F0] text-[#0F172A] text-[13px] flex items-start gap-2.5">
+              <CheckIcon className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                If an account exists for <strong>{email.trim()}</strong>, Firebase Authentication has sent a password reset link.
+              </span>
+            </div>
+            <div className="flex justify-end">
+              <PrimaryButton
                 onClick={() => {
                   if (onPasswordResetSuccess) onPasswordResetSuccess();
                   handleClose();
                 }}
               >
                 Back to Sign In
-              </button>
+              </PrimaryButton>
             </div>
           </div>
         )}
       </div>
-    </div>
+    </Modal>
   );
 }

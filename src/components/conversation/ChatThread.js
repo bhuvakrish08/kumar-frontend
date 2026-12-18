@@ -2,21 +2,28 @@
 
 import { useEffect, useRef } from 'react';
 import MessageBubble from './MessageBubble';
-import { SparklesIcon } from '../common/Icons';
+import { SparklesIcon, ChevronRightIcon } from '../common/Icons';
 
 export default function ChatThread({
   messages = [],
   loading = false,
   loadingMessage = 'Thinking...',
   emptyTitle = 'Welcome to Dossier',
-  emptySubtitle = 'Type one sentence about anyone you met, ask a question, or set a reminder.',
+  emptySubtitle = 'Open Dossier, type one sentence about anyone you met, and get useful relationship intelligence.',
   suggestedPills = [],
+  hasMoreMessages = false,
+  loadingMore = false,
+  loadingThread = false,
+  onLoadMore = null,
   onPillClick = null,
   onReply,
   onRemindMe,
   onStar,
   onEdit,
   onDelete,
+  onRetryMessage = null,
+  onConfirmAction = null,
+  onViewTask = null,
   onReviewConfirmed,
   onReminderConfirmed,
   onIdentityCandidateSelected,
@@ -26,50 +33,74 @@ export default function ChatThread({
   className = ''
 }) {
   const bottomRef = useRef(null);
+  const lastTailIdRef = useRef(null);
+  const prevLoadingRef = useRef(false);
 
   useEffect(() => {
-    if (bottomRef.current) {
+    const tailId = messages.length > 0 ? messages[messages.length - 1]?.id : null;
+    const isTailAppendOrReset = tailId !== lastTailIdRef.current || (!prevLoadingRef.current && loading);
+    lastTailIdRef.current = tailId;
+    prevLoadingRef.current = loading;
+
+    if (isTailAppendOrReset && bottomRef.current) {
       bottomRef.current.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages, loading]);
 
   return (
-    <div className={`flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-6 scrollbar-thin scrollbar-thumb-slate-200 ${className}`}>
-      {messages.length === 0 && !loading ? (
-        <div className="h-full flex flex-col items-center justify-center text-center p-4 sm:p-6 max-w-lg mx-auto">
-          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600 mb-4 shadow-sm">
-            <SparklesIcon className="w-6 h-6 sm:w-7 sm:h-7" />
+    <div className={`flex-1 overflow-y-auto px-3 py-5 sm:px-6 sm:py-7 scrollbar-thin ${className}`}>
+      {loadingThread ? (
+        <div className="max-w-3xl mx-auto w-full space-y-4 py-4">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className={`flex ${i % 2 === 1 ? 'justify-end' : 'justify-start'}`}>
+              <div
+                className={`animate-pulse rounded-2xl h-14 border border-[#E2E8F0] ${
+                  i % 2 === 1 ? 'w-48 sm:w-64 bg-[#F1F5F9]' : 'w-60 sm:w-80 bg-white'
+                }`}
+              />
+            </div>
+          ))}
+        </div>
+      ) : messages.length === 0 && !loading ? (
+        <div className="min-h-full flex flex-col items-center justify-center p-2 sm:p-6 max-w-xl mx-auto">
+          <div className="w-11 h-11 rounded-xl bg-white border border-[#E2E8F0] flex items-center justify-center text-[#0F2A4A] mb-4 shadow-2xs">
+            <SparklesIcon className="w-5 h-5" />
           </div>
 
-          <h3 className="text-base sm:text-lg font-bold text-slate-900 mb-1">{emptyTitle}</h3>
-          <p className="text-xs sm:text-sm text-slate-500 mb-6 leading-relaxed">
+          <h3 className="text-[20px] sm:text-[22px] font-semibold text-[#0F172A] tracking-[-0.02em] text-center mb-1.5">
+            {emptyTitle}
+          </h3>
+          <p className="text-[13px] sm:text-[13.5px] text-[#475569] text-center mb-6 leading-relaxed max-w-md">
             {emptySubtitle}
           </p>
 
           {suggestedPills && suggestedPills.length > 0 && (
-            <div className="w-full space-y-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block mb-2">
-                Click any example to see Dossier in action
+            <div className="w-full">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] block text-center mb-2.5">
+                Example interactions
               </span>
-              <div className="grid grid-cols-1 gap-2 text-left">
+              <div className="bg-white rounded-2xl border border-[#E2E8F0] divide-y divide-[#F1F5F9] overflow-hidden shadow-2xs">
                 {suggestedPills.map((pill, idx) => (
                   <button
-                    key={idx}
+                    key={pill.id || idx}
                     type="button"
                     onClick={() => onPillClick && onPillClick(typeof pill === 'string' ? pill : pill.text)}
-                    className="p-2.5 sm:p-3 rounded-xl bg-white hover:bg-indigo-50/60 border border-slate-200 hover:border-indigo-300 text-xs text-slate-700 hover:text-indigo-900 transition shadow-2xs group flex items-start space-x-2.5"
+                    className="w-full px-4 py-3 text-left hover:bg-[#F8FAFC] transition-colors duration-150 group flex items-center justify-between gap-3"
                   >
-                    <span className="w-5 h-5 rounded-full bg-slate-100 group-hover:bg-indigo-100 text-slate-500 group-hover:text-indigo-600 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">
-                      {idx + 1}
-                    </span>
-                    <div className="min-w-0">
-                      <span className="font-semibold block text-slate-900 group-hover:text-indigo-950 truncate">
-                        {typeof pill === 'string' ? pill : pill.label}
+                    <div className="flex items-start gap-3 min-w-0">
+                      <span className="w-5 h-5 rounded-md bg-[#F1F5F9] group-hover:bg-[#F1F5F9] text-[#475569] group-hover:text-[#0F2A4A] flex items-center justify-center text-[11px] font-semibold shrink-0 mt-0.5 transition-colors">
+                        {idx + 1}
                       </span>
-                      <span className="text-[11px] sm:text-[11.5px] text-slate-500 line-clamp-2">
-                        &ldquo;{typeof pill === 'string' ? pill : pill.text}&rdquo;
-                      </span>
+                      <div className="min-w-0">
+                        <span className="text-[13px] font-medium block text-[#0F172A] truncate">
+                          {typeof pill === 'string' ? pill : pill.label}
+                        </span>
+                        <span className="text-[12px] text-[#475569] line-clamp-2 mt-0.5">
+                          &ldquo;{typeof pill === 'string' ? pill : pill.text}&rdquo;
+                        </span>
+                      </div>
                     </div>
+                    <ChevronRightIcon className="w-4 h-4 text-[#94A3B8] group-hover:text-[#0F2A4A] shrink-0 transition-colors" />
                   </button>
                 ))}
               </div>
@@ -77,7 +108,20 @@ export default function ChatThread({
           )}
         </div>
       ) : (
-        <div className="max-w-3xl xl:max-w-4xl mx-auto w-full">
+        <div className="max-w-3xl mx-auto w-full">
+          {hasMoreMessages && onLoadMore && (
+            <div className="flex justify-center mb-5">
+              <button
+                type="button"
+                onClick={onLoadMore}
+                disabled={loadingMore}
+                className="px-3.5 py-1.5 text-[12px] font-medium rounded-full bg-white hover:bg-[#F1F5F9] border border-[#E2E8F0] text-[#475569] hover:text-[#0F2A4A] shadow-2xs transition-colors disabled:opacity-50"
+              >
+                {loadingMore ? 'Loading earlier messages...' : 'Load earlier messages'}
+              </button>
+            </div>
+          )}
+
           {messages.map((msg) => (
             <MessageBubble
               key={msg.id}
@@ -87,6 +131,10 @@ export default function ChatThread({
               onStar={onStar}
               onEdit={onEdit}
               onDelete={onDelete}
+              onRetry={onRetryMessage}
+              onConfirmAction={onConfirmAction}
+              onViewTask={onViewTask}
+              onFollowUpClick={onPillClick}
               onReviewConfirmed={onReviewConfirmed}
               onReminderConfirmed={onReminderConfirmed}
               onIdentityCandidateSelected={onIdentityCandidateSelected}
@@ -96,17 +144,16 @@ export default function ChatThread({
             />
           ))}
 
-          {/* Typing Indicator */}
           {loading && (
-            <div className="flex items-end space-x-2 mb-4 animate-in fade-in duration-150">
-              <div className="w-8 h-8 rounded-full bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-2xs text-xs font-bold">
+            <div className="flex items-start gap-2.5 mb-4">
+              <div className="w-7 h-7 rounded-lg bg-[#0F2A4A] text-white flex items-center justify-center shrink-0 text-[11px] font-bold">
                 D
               </div>
-              <div className="bg-white border border-slate-200 px-4 py-3 rounded-2xl rounded-bl-xs shadow-2xs text-xs text-slate-500 flex items-center space-x-2">
-                <div className="flex space-x-1">
-                  <div className="w-1.5 h-1.5 bg-indigo-500 rounded-full animate-bounce [animation-delay:-0.3s]" />
-                  <div className="w-1.5 h-1.5 bg-indigo-500 rounded-full animate-bounce [animation-delay:-0.15s]" />
-                  <div className="w-1.5 h-1.5 bg-indigo-500 rounded-full animate-bounce" />
+              <div className="bg-white border border-[#E2E8F0] px-4 py-2.5 rounded-2xl rounded-bl-sm shadow-2xs text-[12.5px] text-[#475569] flex items-center gap-2">
+                <div className="flex gap-1">
+                  <div className="w-1.5 h-1.5 bg-[#0F2A4A] rounded-full animate-bounce [animation-delay:-0.3s]" />
+                  <div className="w-1.5 h-1.5 bg-[#0F2A4A] rounded-full animate-bounce [animation-delay:-0.15s]" />
+                  <div className="w-1.5 h-1.5 bg-[#0F2A4A] rounded-full animate-bounce" />
                 </div>
                 <span>{loadingMessage}</span>
               </div>

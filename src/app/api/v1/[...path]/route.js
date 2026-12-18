@@ -8,8 +8,12 @@ const DEFAULT_PROD_BACKEND = 'https://kumar-backend-820425633351.europe-west1.ru
 function getBackendBaseUrl() {
   const raw =
     process.env.BACKEND_API_URL ||
-    (process.env.NODE_ENV === 'production' ? DEFAULT_PROD_BACKEND : 'http://localhost:5000');
-  return String(raw).trim().replace(/\/+$/, '').replace(/\/api\/v1$/, '');
+    (process.env.NODE_ENV === 'production' ? DEFAULT_PROD_BACKEND : 'http://127.0.0.1:5000');
+  return String(raw)
+    .trim()
+    .replace('://0.0.0.0', '://127.0.0.1')
+    .replace(/\/+$/, '')
+    .replace(/\/api\/v1$/, '');
 }
 
 async function proxyRequest(request) {

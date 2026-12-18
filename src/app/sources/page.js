@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import Header from '@/components/Header';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
@@ -17,26 +17,42 @@ function SourcesContent() {
   const [filterQuery, setFilterQuery] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
 
-  async function loadSources() {
+  const toastTimerRef = useRef(null);
+  const abortRef = useRef(null);
+
+  const loadSources = useCallback(async () => {
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setLoading(true);
     setError('');
     try {
-      const data = await apiFetch('/sources');
+      const data = await apiFetch('/sources', { signal: controller.signal });
       setSources(data || []);
     } catch (err) {
-      setError(err.message || 'Failed to load source tags');
+      if (err?.name !== 'AbortError') {
+        setError(err.message || 'Failed to load source tags');
+      }
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     loadSources();
-  }, []);
+    return () => {
+      if (abortRef.current) abortRef.current.abort();
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, [loadSources]);
 
   const showNotification = (msg) => {
     setActionSuccess(msg);
-    setTimeout(() => setActionSuccess(''), 3000);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null;
+      setActionSuccess('');
+    }, 3000);
   };
 
   async function handleAddSource(e) {
@@ -172,7 +188,7 @@ function SourcesContent() {
 
         {/* Sources List */}
         {loading ? (
-          <div className="subtle" style={{ padding: '30px 0', textTransform: 'center', fontStyle: 'italic' }}>
+          <div className="subtle" style={{ padding: '30px 0', textAlign: 'center', fontStyle: 'italic' }}>
             Loading source tags...
           </div>
         ) : sources.length === 0 ? (
@@ -205,7 +221,7 @@ function SourcesContent() {
                       boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
                       display: 'flex',
                       flexDirection: 'column',
-                      justify: 'space-between',
+                      justifyContent: 'space-between',
                       transition: 'border-color 0.2s, box-shadow 0.2s'
                     }}
                   >

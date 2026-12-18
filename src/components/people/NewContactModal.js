@@ -2,7 +2,11 @@
 
 import { useState } from 'react';
 import { apiFetch } from '@/lib/api';
-import { XIcon, UserIcon, BriefcaseIcon, PhoneIcon, MailIcon, PlusIcon } from '../common/Icons';
+import { Modal } from '../ui/Overlay';
+import { FormField } from '../ui/FormControls';
+import { PrimaryButton, SecondaryButton } from '../ui/Button';
+import { PlusIcon, AlertCircleIcon } from '../common/Icons';
+import { CATEGORY_OPTIONS, FIELD_INPUT_CLASS as INPUT_CLASS } from '@/lib/constants';
 
 export default function NewContactModal({
   isOpen,
@@ -13,58 +17,78 @@ export default function NewContactModal({
   const [lastName, setLastName] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [jobTitle, setJobTitle] = useState('');
+  const [category, setCategory] = useState('Business');
   const [mobilePhone, setMobilePhone] = useState('');
   const [primaryEmail, setPrimaryEmail] = useState('');
+  const [location, setLocation] = useState('');
+  const [birthday, setBirthday] = useState('');
+  const [website, setWebsite] = useState('');
+  const [tagsInput, setTagsInput] = useState('');
   const [metContext, setMetContext] = useState('');
   const [personalNotes, setPersonalNotes] = useState('');
+
+  const [duplicates, setDuplicates] = useState([]);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  if (!isOpen) return null;
+  const resetForm = () => {
+    setFirstName('');
+    setLastName('');
+    setCompanyName('');
+    setJobTitle('');
+    setCategory('Business');
+    setMobilePhone('');
+    setPrimaryEmail('');
+    setLocation('');
+    setBirthday('');
+    setWebsite('');
+    setTagsInput('');
+    setMetContext('');
+    setPersonalNotes('');
+    setDuplicates([]);
+    setErrorMsg('');
+  };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!firstName.trim()) {
-      setErrorMsg('First name is required');
-      return;
-    }
+  const buildPayload = () => {
+    const tags = tagsInput
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
 
+    return {
+      first_name: firstName.trim(),
+      last_name: lastName.trim() || null,
+      company_name: companyName.trim() || null,
+      job_title: jobTitle.trim() || null,
+      category: category || null,
+      mobile_phone: mobilePhone.trim() || null,
+      primary_phone: mobilePhone.trim() || null,
+      primary_email: primaryEmail.trim() || null,
+      location: location.trim() || null,
+      birthday: birthday.trim() || null,
+      website: website.trim() || null,
+      tags,
+      met_context: metContext.trim() || null,
+      personal_notes: personalNotes.trim() || null
+    };
+  };
+
+  const performCreate = async (payload) => {
     try {
       setSaving(true);
       setErrorMsg('');
-
-      const payload = {
-        first_name: firstName.trim(),
-        last_name: lastName.trim() || null,
-        company_name: companyName.trim() || null,
-        job_title: jobTitle.trim() || null,
-        mobile_phone: mobilePhone.trim() || null,
-        primary_phone: mobilePhone.trim() || null,
-        primary_email: primaryEmail.trim() || null,
-        met_context: metContext.trim() || null,
-        personal_notes: personalNotes.trim() || null
-      };
 
       const result = await apiFetch('/contacts', {
         method: 'POST',
         body: JSON.stringify(payload)
       });
 
-      // Clear form
-      setFirstName('');
-      setLastName('');
-      setCompanyName('');
-      setJobTitle('');
-      setMobilePhone('');
-      setPrimaryEmail('');
-      setMetContext('');
-      setPersonalNotes('');
-
       const createdContact = result.contact || {
         id: result.id,
         ...payload
       };
 
+      resetForm();
       if (onContactCreated) {
         onContactCreated(createdContact);
       }
@@ -77,148 +101,241 @@ export default function NewContactModal({
     }
   };
 
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!firstName.trim()) {
+      setErrorMsg('First name is required');
+      return;
+    }
+
+    const payload = buildPayload();
+
+    if (duplicates.length === 0) {
+      try {
+        setSaving(true);
+        setErrorMsg('');
+        const dupRes = await apiFetch('/contacts/check-duplicates', {
+          method: 'POST',
+          body: JSON.stringify({
+            first_name: payload.first_name,
+            last_name: payload.last_name,
+            primary_email: payload.primary_email,
+            mobile_phone: payload.mobile_phone,
+            company_name: payload.company_name
+          })
+        });
+
+        if (dupRes?.hasDuplicates && Array.isArray(dupRes.duplicates) && dupRes.duplicates.length > 0) {
+          setDuplicates(dupRes.duplicates);
+          setSaving(false);
+          return;
+        }
+      } catch (dupErr) {
+        console.warn('Duplicate check skipped:', dupErr.message);
+      } finally {
+        setSaving(false);
+      }
+    }
+
+    await performCreate(payload);
+  };
+
+  const handleCloseModal = () => {
+    resetForm();
+    onClose();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="bg-white rounded-2xl max-w-lg w-full max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-200">
-        {/* Header */}
-        <div className="h-16 px-4 sm:px-6 border-b border-slate-200/80 flex items-center justify-between shrink-0">
-          <div>
-            <h3 className="text-sm sm:text-base font-bold text-slate-900">Add New Contact</h3>
-            <p className="text-[11px] sm:text-xs text-slate-500">Create a new person in your relationship network</p>
+    <Modal
+      isOpen={isOpen}
+      onClose={handleCloseModal}
+      title="New Contact"
+      subtitle="Add a person to your private relationship memory"
+      maxWidth="max-w-xl"
+    >
+      <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        {errorMsg && (
+          <div className="p-3 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] text-[12.5px] font-medium">
+            {errorMsg}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
-          >
-            <XIcon className="w-5 h-5" />
-          </button>
+        )}
+
+        {duplicates.length > 0 && (
+          <div className="p-3.5 rounded-xl bg-[#F9FAFB] border border-[#CBD7E6] text-[12px] space-y-2.5">
+            <div className="flex items-start gap-2 text-[#0F172A] font-semibold">
+              <AlertCircleIcon className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>Possible duplicate contact detected</span>
+            </div>
+            <div className="space-y-1.5">
+              {duplicates.map((d, idx) => (
+                <div key={idx} className="p-2.5 rounded-lg bg-white border border-[#CBD7E6] text-[#0F172A]">
+                  <span className="font-semibold">
+                    {d.contact?.first_name} {d.contact?.last_name || ''}
+                  </span>
+                  {d.contact?.company_name ? ` · ${d.contact.company_name}` : ''}
+                  {d.contact?.primary_email ? ` (${d.contact.primary_email})` : ''}
+                  <span className="block text-[11px] text-[#0F172A] mt-0.5">
+                    Matched by: {(d.reasons || []).join(', ')}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <SecondaryButton onClick={() => setDuplicates([])} className="text-[12px] py-1.5 px-3">
+                Edit Details
+              </SecondaryButton>
+              <PrimaryButton
+                onClick={() => performCreate(buildPayload())}
+                loading={saving}
+                className="text-[12px] py-1.5 px-3"
+              >
+                Save Anyway
+              </PrimaryButton>
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <FormField label="First Name" required>
+            <input
+              type="text"
+              required
+              value={firstName}
+              onChange={(e) => { setFirstName(e.target.value); setDuplicates([]); }}
+              className={INPUT_CLASS}
+            />
+          </FormField>
+          <FormField label="Last Name">
+            <input
+              type="text"
+              value={lastName}
+              onChange={(e) => { setLastName(e.target.value); setDuplicates([]); }}
+              className={INPUT_CLASS}
+            />
+          </FormField>
         </div>
 
-        {/* Form */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-3.5 sm:space-y-4 overflow-y-auto flex-1">
-          {errorMsg && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
-              {errorMsg}
-            </div>
-          )}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+          <FormField label="Company">
+            <input
+              type="text"
+              value={companyName}
+              onChange={(e) => { setCompanyName(e.target.value); setDuplicates([]); }}
+              className={INPUT_CLASS}
+            />
+          </FormField>
+          <FormField label="Job Title">
+            <input
+              type="text"
+              value={jobTitle}
+              onChange={(e) => setJobTitle(e.target.value)}
+              className={INPUT_CLASS}
+            />
+          </FormField>
+          <FormField label="Category">
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className={INPUT_CLASS}
+            >
+              {CATEGORY_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>{opt}</option>
+              ))}
+            </select>
+          </FormField>
+        </div>
 
-          {/* Name Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">First Name *</label>
-              <input
-                type="text"
-                required
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                className="w-full text-xs px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Last Name</label>
-              <input
-                type="text"
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                className="w-full text-xs px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
-          </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <FormField label="Mobile Phone">
+            <input
+              type="text"
+              value={mobilePhone}
+              onChange={(e) => { setMobilePhone(e.target.value); setDuplicates([]); }}
+              className={INPUT_CLASS}
+            />
+          </FormField>
+          <FormField label="Email Address">
+            <input
+              type="email"
+              value={primaryEmail}
+              onChange={(e) => { setPrimaryEmail(e.target.value); setDuplicates([]); }}
+              className={INPUT_CLASS}
+            />
+          </FormField>
+        </div>
 
-          {/* Company & Title Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Company / Organization</label>
-              <input
-                type="text"
-                value={companyName}
-                onChange={(e) => setCompanyName(e.target.value)}
-                className="w-full text-xs px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Job Title</label>
-              <input
-                type="text"
-                value={jobTitle}
-                onChange={(e) => setJobTitle(e.target.value)}
-                className="w-full text-xs px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
-          </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+          <FormField label="Location">
+            <input
+              type="text"
+              placeholder="e.g. San Francisco"
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              className={INPUT_CLASS}
+            />
+          </FormField>
+          <FormField label="Birthday">
+            <input
+              type="date"
+              value={birthday}
+              onChange={(e) => setBirthday(e.target.value)}
+              className={INPUT_CLASS}
+            />
+          </FormField>
+          <FormField label="Website / LinkedIn">
+            <input
+              type="text"
+              placeholder="https://..."
+              value={website}
+              onChange={(e) => setWebsite(e.target.value)}
+              className={INPUT_CLASS}
+            />
+          </FormField>
+        </div>
 
-          {/* Phone & Email Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Mobile Phone</label>
-              <input
-                type="text"
-                value={mobilePhone}
-                onChange={(e) => setMobilePhone(e.target.value)}
-                className="w-full text-xs px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
-              <input
-                type="email"
-                value={primaryEmail}
-                onChange={(e) => setPrimaryEmail(e.target.value)}
-                className="w-full text-xs px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {/* How We Met / Context */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">How We Met / Context</label>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <FormField label="How We Met">
             <input
               type="text"
               value={metContext}
               onChange={(e) => setMetContext(e.target.value)}
-              className="w-full text-xs px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-indigo-500 focus:outline-none"
+              className={INPUT_CLASS}
             />
-          </div>
-
-          {/* Notes */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Personal Notes & Interests</label>
-            <textarea
-              rows={2}
-              value={personalNotes}
-              onChange={(e) => setPersonalNotes(e.target.value)}
-              className="w-full text-xs px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-indigo-500 focus:outline-none resize-none"
+          </FormField>
+          <FormField label="Tags" hint="Comma separated">
+            <input
+              type="text"
+              placeholder="Investor, AI, SaaS"
+              value={tagsInput}
+              onChange={(e) => setTagsInput(e.target.value)}
+              className={INPUT_CLASS}
             />
-          </div>
+          </FormField>
+        </div>
 
-          {/* Action Buttons */}
-          <div className="flex items-center justify-end space-x-2 pt-2 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={saving}
-              className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={saving || !firstName.trim()}
-              className="px-5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 rounded-xl shadow-2xs transition flex items-center space-x-1.5"
-            >
-              {saving ? (
-                <span>Saving...</span>
-              ) : (
-                <>
-                  <PlusIcon className="w-3.5 h-3.5" />
-                  <span>Create Contact</span>
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        <FormField label="Notes & Interests">
+          <textarea
+            rows={3}
+            value={personalNotes}
+            onChange={(e) => setPersonalNotes(e.target.value)}
+            className="w-full text-[13px] p-3 bg-white border border-[#E2E8F0] rounded-[10px] text-[#0F172A] focus:border-[#0F2A4A] focus:ring-2 focus:ring-[#0F2A4A]/15 focus:outline-none resize-none transition"
+          />
+        </FormField>
+
+        <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#F1F5F9]">
+          <SecondaryButton onClick={handleCloseModal} disabled={saving}>
+            Cancel
+          </SecondaryButton>
+          <PrimaryButton
+            type="submit"
+            loading={saving}
+            disabled={!firstName.trim()}
+          >
+            <PlusIcon className="w-3.5 h-3.5" />
+            <span>Create Contact</span>
+          </PrimaryButton>
+        </div>
+      </form>
+    </Modal>
   );
 }

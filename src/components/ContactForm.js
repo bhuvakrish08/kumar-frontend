@@ -1,12 +1,8 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch, apiUploadFile, fetchAuthorizedImageSrc, getImageUrl } from '@/lib/api';
-
-function dateValue(v) {
-  if (!v) return '';
-  return String(v).slice(0, 10);
-}
+import { toDateInputValue as dateValue } from '@/lib/formatters';
 
 export default function ContactForm({ contact, sources = [] }) {
   const router = useRouter();
@@ -23,15 +19,20 @@ export default function ContactForm({ contact, sources = [] }) {
   );
   const [introducedByName, setIntroducedByName] = useState(contact?.introduced_by_name || '');
   const [showIntroducerDropdown, setShowIntroducerDropdown] = useState(false);
+  const blurTimerRef = useRef(null);
 
   useEffect(() => {
-    // Fetch user's contacts to allow linking introducer
-    apiFetch('/contacts')
+    const controller = new AbortController();
+    apiFetch('/contacts', { signal: controller.signal })
       .then(list => {
         const filtered = (list || []).filter(c => !contact?.id || c.id !== contact.id);
         setUserContacts(filtered);
       })
       .catch(() => {});
+    return () => {
+      controller.abort();
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    };
   }, [contact?.id]);
 
   async function handleFileUpload(e) {
@@ -275,7 +276,13 @@ export default function ContactForm({ contact, sources = [] }) {
                   setShowIntroducerDropdown(true);
                 }}
                 onFocus={() => setShowIntroducerDropdown(true)}
-                onBlur={() => setTimeout(() => setShowIntroducerDropdown(false), 200)}
+                onBlur={() => {
+                  if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+                  blurTimerRef.current = setTimeout(() => {
+                    blurTimerRef.current = null;
+                    setShowIntroducerDropdown(false);
+                  }, 200);
+                }}
                 placeholder="Type any name or select from options..."
                 style={{ width: '100%', paddingRight: '30px' }}
                 autoComplete="off"

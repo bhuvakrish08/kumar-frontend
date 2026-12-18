@@ -1,27 +1,33 @@
 import './globals.css';
+import { Inter } from 'next/font/google';
 import { AuthProvider } from '@/context/AuthContext';
+import MotionProvider from '@/components/common/MotionProvider';
+
+const inter = Inter({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-inter',
+  display: 'swap'
+});
 
 export const metadata = {
-  title: 'Dossier | Executive Relationship Memory',
-  description: 'Your private relationship memory, contact management, and narrative biography system.'
+  title: 'Dossier | Personal Relationship Intelligence',
+  description: 'Your private relationship memory, contact intelligence, and follow-up assistant.'
 };
 
 export const viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1
+  viewportFit: 'cover'
 };
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en">
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500..900;1,500..900&family=Plus+Jakarta+Sans:ital,wght@0,300..800;1,300..800&display=swap" rel="stylesheet" />
-      </head>
-      <body>
-        <AuthProvider>{children}</AuthProvider>
+    <html lang="en" className={inter.variable}>
+      <body className="bg-[#F7F8FA] text-[#17191D] font-sans antialiased">
+        <MotionProvider>
+          <AuthProvider>{children}</AuthProvider>
+        </MotionProvider>
       </body>
     </html>
   );

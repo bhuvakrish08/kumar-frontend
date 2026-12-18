@@ -1,17 +1,15 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, memo } from 'react';
 import { fetchAuthorizedImageSrc } from '@/lib/api';
+import { getInitials } from '@/lib/formatters';
 
 const AVATAR_PALETTES = [
-  { bg: 'bg-indigo-100', text: 'text-indigo-700', border: 'border-indigo-200' },
-  { bg: 'bg-blue-100', text: 'text-blue-700', border: 'border-blue-200' },
-  { bg: 'bg-emerald-100', text: 'text-emerald-700', border: 'border-emerald-200' },
-  { bg: 'bg-purple-100', text: 'text-purple-700', border: 'border-purple-200' },
-  { bg: 'bg-amber-100', text: 'text-amber-800', border: 'border-amber-200' },
-  { bg: 'bg-rose-100', text: 'text-rose-700', border: 'border-rose-200' },
-  { bg: 'bg-cyan-100', text: 'text-cyan-800', border: 'border-cyan-200' },
-  { bg: 'bg-teal-100', text: 'text-teal-700', border: 'border-teal-200' },
+  { bg: 'bg-[#EAF0F6]', text: 'text-[#0F2A4A]', border: 'border-[#CBD7E6]' },
+  { bg: 'bg-[#F0F9FF]', text: 'text-[#0369A1]', border: 'border-[#BAE6FD]' },
+  { bg: 'bg-[#ECFDF5]', text: 'text-[#15803D]', border: 'border-[#BBF7D0]' },
+  { bg: 'bg-[#FFFBEB]', text: 'text-[#B45309]', border: 'border-[#FDE68A]' },
+  { bg: 'bg-[#F1F5F9]', text: 'text-[#334155]', border: 'border-[#E2E8F0]' }
 ];
 
 function getPalette(name = '') {
@@ -19,20 +17,10 @@ function getPalette(name = '') {
   for (let i = 0; i < name.length; i++) {
     hash = name.charCodeAt(i) + ((hash << 5) - hash);
   }
-  const idx = Math.abs(hash) % AVATAR_PALETTES.length;
-  return AVATAR_PALETTES[idx];
+  return AVATAR_PALETTES[Math.abs(hash) % AVATAR_PALETTES.length];
 }
 
-function getInitials(name = '') {
-  if (!name || !name.trim()) return '?';
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) {
-    return parts[0].substring(0, 2).toUpperCase();
-  }
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
-
-export default function PersonAvatar({
+function PersonAvatar({
   name = '',
   photoUrl = '',
   size = 'md',
@@ -60,16 +48,16 @@ export default function PersonAvatar({
   }, [photoUrl]);
 
   const sizeClasses = {
-    xs: 'w-6 h-6 text-[10px]',
-    sm: 'w-8 h-8 text-xs',
-    md: 'w-10 h-10 text-sm font-semibold',
-    lg: 'w-12 h-12 text-base font-bold',
-    xl: 'w-16 h-16 text-xl font-bold',
-    '2xl': 'w-20 h-20 text-2xl font-bold'
+    xs: 'w-6 h-6 text-[10px] font-semibold',
+    sm: 'w-8 h-8 text-[11px] font-semibold',
+    md: 'w-9 h-9 text-[12.5px] font-semibold',
+    lg: 'w-12 h-12 text-[15px] font-semibold',
+    xl: 'w-14 h-14 text-[18px] font-semibold',
+    '2xl': 'w-20 h-20 text-[22px] font-semibold'
   };
 
   const palette = getPalette(name);
-  const initials = getInitials(name);
+  const initials = getInitials(name, '?');
 
   return (
     <div className={`relative inline-block shrink-0 ${className}`}>
@@ -78,11 +66,11 @@ export default function PersonAvatar({
           src={resolvedPhoto}
           alt={name || 'Contact'}
           onError={() => setImageError(true)}
-          className={`${sizeClasses[size] || sizeClasses.md} aspect-square rounded-full object-cover border border-slate-200/90 bg-slate-100 shadow-2xs`}
+          className={`${sizeClasses[size] || sizeClasses.md} aspect-square rounded-full object-cover border border-[#E2E8F0] bg-[#F1F5F9]`}
         />
       ) : (
         <div
-          className={`${sizeClasses[size] || sizeClasses.md} rounded-full flex items-center justify-center ${palette.bg} ${palette.text} border ${palette.border} select-none shadow-sm transition-transform`}
+          className={`${sizeClasses[size] || sizeClasses.md} rounded-full flex items-center justify-center ${palette.bg} ${palette.text} border ${palette.border} select-none`}
           title={name}
         >
           {initials}
@@ -90,8 +78,10 @@ export default function PersonAvatar({
       )}
 
       {showPresence && (
-        <span className="absolute bottom-0 right-0 block w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white" />
+        <span className="absolute bottom-0 right-0 block w-2.5 h-2.5 rounded-full bg-[#0F2A4A] ring-2 ring-white" />
       )}
     </div>
   );
 }
+
+export default memo(PersonAvatar);

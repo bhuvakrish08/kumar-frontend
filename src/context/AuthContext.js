@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
@@ -19,6 +19,7 @@ import {
   ensureAuthPersistenceReady
 } from '@/lib/firebase';
 import { apiFetch, resetUnauthorizedRedirectFlag, resetSignedUrlCache } from '@/lib/api';
+import { getBrowserTimeZone } from '@/lib/formatters';
 
 const AuthContext = createContext(null);
 
@@ -161,11 +162,12 @@ export function AuthProvider({ children }) {
       friendly.status = err?.status || null;
       throw friendly;
     } finally {
+      setLoading(false);
       isAuthFlowInProgressRef.current = false;
     }
   }, [loadBackendProfile]);
 
-  const register = useCallback(async ({ username, email, mobile_no, password, name, phone_region }) => {
+  const register = useCallback(async ({ username, email, mobile_no, password, name, full_name, phone_region, timezone }) => {
     const fbAuth = getFirebaseAuthInstance();
     isAuthFlowInProgressRef.current = true;
     setAuthError('');
@@ -175,6 +177,8 @@ export function AuthProvider({ children }) {
       const cred = await createUserWithEmailAndPassword(fbAuth, String(email || '').trim(), String(password || ''));
       createdFirebaseUser = cred.user;
       const idToken = await cred.user.getIdToken();
+      const resolvedTimezone = timezone || getBrowserTimeZone();
+      const displayName = String(full_name || name || username || '').trim();
 
       const regData = await apiFetch('/auth/register', {
         method: 'POST',
@@ -182,10 +186,11 @@ export function AuthProvider({ children }) {
         headers: { Authorization: `Bearer ${idToken}` },
         body: JSON.stringify({
           username: String(username || '').trim(),
-          name: String(name || username || '').trim(),
-          full_name: String(name || username || '').trim(),
+          name: displayName,
+          full_name: displayName,
           mobile_no: String(mobile_no || '').trim(),
-          phone_region: phone_region || null
+          phone_region: phone_region || null,
+          timezone: resolvedTimezone
         })
       });
 
@@ -204,20 +209,30 @@ export function AuthProvider({ children }) {
       friendly.status = err?.status || null;
       throw friendly;
     } finally {
+      setLoading(false);
       isAuthFlowInProgressRef.current = false;
     }
   }, [loadBackendProfile]);
 
   const logout = useCallback(async () => {
+    isAuthFlowInProgressRef.current = true;
     try {
-      if (isFirebaseClientConfigured() && auth) {
-        await signOut(auth);
+      if (isFirebaseClientConfigured()) {
+        const fbAuth = auth || getFirebaseAuthInstance();
+        if (fbAuth) {
+          await signOut(fbAuth);
+        }
       }
+    } catch (err) {
+      console.warn('Sign out warning:', err?.message || err);
     } finally {
       resetSignedUrlCache();
+      resetUnauthorizedRedirectFlag();
       setFirebaseUser(null);
       setUserProfile(null);
       setAuthError('');
+      setLoading(false);
+      isAuthFlowInProgressRef.current = false;
     }
   }, []);
 
@@ -261,24 +276,27 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  const contextValue = useMemo(
+    () => ({
+      firebaseUser,
+      user: userProfile,
+      userProfile,
+      isAuthenticated: Boolean(firebaseUser && userProfile),
+      loading,
+      authError,
+      login,
+      loginWithEmail: login,
+      register,
+      logout,
+      refreshProfile,
+      sendPasswordReset,
+      updateUserPassword
+    }),
+    [firebaseUser, userProfile, loading, authError, login, register, logout, refreshProfile, sendPasswordReset, updateUserPassword]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        firebaseUser,
-        user: userProfile,
-        userProfile,
-        isAuthenticated: Boolean(firebaseUser && userProfile),
-        loading,
-        authError,
-        login,
-        loginWithEmail: login,
-        register,
-        logout,
-        refreshProfile,
-        sendPasswordReset,
-        updateUserPassword
-      }}
-    >
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

@@ -6,6 +6,7 @@ import ContactForm from '@/components/ContactForm';
 import ProtectedRoute from '@/components/auth/ProtectedRoute';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
+import { formatContactName } from '@/lib/formatters';
 
 function EditContactContent() {
   const params = useParams();
@@ -18,10 +19,19 @@ function EditContactContent() {
 
   useEffect(() => {
     if (!id || !userProfile) return;
-    apiFetch(`/contacts/${id}`)
+    const controller = new AbortController();
+    setLoading(true);
+    apiFetch(`/contacts/${id}`, { signal: controller.signal })
       .then(res => setData(res))
-      .catch(err => setError(err.message || 'Failed to load contact'))
-      .finally(() => setLoading(false));
+      .catch(err => {
+        if (err?.name !== 'AbortError') {
+          setError(err.message || 'Failed to load contact');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
   }, [id, userProfile]);
 
   if (loading) {
@@ -44,7 +54,7 @@ function EditContactContent() {
     );
   }
 
-  const contactName = [data.contact.first_name, data.contact.last_name].filter(Boolean).join(' ');
+  const contactName = formatContactName(data.contact);
 
   return (
     <main className="shell">

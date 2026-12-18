@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { apiFetch } from '@/lib/api';
 import PersonAvatar from '../people/PersonAvatar';
 import { CheckIcon, EditIcon, XIcon, SparklesIcon, AlertCircleIcon, BriefcaseIcon, PhoneIcon, MailIcon, CalendarIcon, ChevronRightIcon } from '../common/Icons';
 
@@ -76,8 +77,6 @@ export default function ReviewCard({
         temporal_transitions: temporal?.historyTransitions || []
       };
 
-      // Call commit
-      const { apiFetch } = await import('@/lib/api');
       const commitRes = await apiFetch('/tell-dossier/commit', {
         method: 'POST',
         body: JSON.stringify({

@@ -1,8 +1,10 @@
 'use client';
 
 import { useState } from 'react';
+import { apiFetch } from '@/lib/api';
 import PersonAvatar from '../people/PersonAvatar';
 import { CalendarIcon, ClockIcon, CheckIcon, CheckCircleIcon, EditIcon, AlertCircleIcon } from '../common/Icons';
+import { StatusBadge } from '../ui/Surface';
 
 export default function ReminderCard({
   reminderData,
@@ -16,9 +18,9 @@ export default function ReminderCard({
   const [errorMsg, setErrorMsg] = useState('');
 
   const [title, setTitle] = useState(reminderData?.title || 'Follow up');
-  const [contactName, setContactName] = useState(reminderData?.contactName || '');
+  const [contactName] = useState(reminderData?.contactName || '');
   const [dueDateText, setDueDateText] = useState(reminderData?.dueDateText || 'Tomorrow');
-  const [dueTime, setDueTime] = useState(reminderData?.dueTime || '');
+  const [dueTime] = useState(reminderData?.dueTime || '');
 
   const handleConfirm = async () => {
     if (committing || committed) return;
@@ -27,7 +29,6 @@ export default function ReminderCard({
       setCommitting(true);
       setErrorMsg('');
 
-      const { apiFetch } = await import('@/lib/api');
       const payload = {
         title: title.trim(),
         details: contactName ? `Regarding ${contactName}` : null,
@@ -55,46 +56,42 @@ export default function ReminderCard({
 
   if (committed) {
     return (
-      <div className="p-3.5 rounded-2xl bg-indigo-50/90 border border-indigo-200 text-indigo-900 shadow-2xs animate-in fade-in duration-200">
-        <div className="flex items-center space-x-2 text-xs font-bold mb-0.5">
-          <CheckCircleIcon className="w-4 h-4 text-indigo-600 shrink-0" />
-          <span>Reminder Scheduled in To-dos</span>
+      <div className="p-3.5 rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] text-[#0F172A]">
+        <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#15803D] mb-0.5">
+          <CheckCircleIcon className="w-4 h-4 text-[#16A36A] shrink-0" />
+          <span>Reminder scheduled in To-dos</span>
         </div>
-        <p className="text-xs text-indigo-800 ml-6">
-          &ldquo;{title}&rdquo; {dueDateText ? `(${dueDateText})` : ''} was saved to your active commitments.
+        <p className="text-[12px] text-[#475569] ml-6">
+          &ldquo;{title}&rdquo; {dueDateText ? `(${dueDateText})` : ''} saved.
         </p>
       </div>
     );
   }
 
   return (
-    <div className={`p-4 rounded-2xl bg-white border border-slate-200/90 shadow-sm transition-all ${className}`}>
-      {/* Header */}
-      <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-slate-100">
-        <div className="flex items-center space-x-2">
-          <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-200">
-            Reminder Preview
-          </span>
-          <span className="text-[11px] text-slate-500 font-medium">To-do Follow-up</span>
+    <div className={`p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3 ${className}`}>
+      <div className="flex items-center justify-between pb-2.5 border-b border-[#E2E8F0]">
+        <div className="flex items-center gap-2">
+          <StatusBadge tone="warning">Reminder Preview</StatusBadge>
+          <span className="text-[11.5px] text-[#475569]">Follow-up</span>
         </div>
 
         <button
           type="button"
           onClick={() => setIsEditing(!isEditing)}
-          className="text-xs text-slate-500 hover:text-indigo-600 inline-flex items-center space-x-1"
+          className="text-[12px] text-[#475569] hover:text-[#0F2A4A] inline-flex items-center gap-1"
         >
           <EditIcon className="w-3.5 h-3.5" />
           <span>{isEditing ? 'Done' : 'Edit'}</span>
         </button>
       </div>
 
-      {/* Task & Contact Info */}
-      <div className="flex items-start space-x-3 mb-3">
+      <div className="flex items-start gap-3">
         {contactName ? (
           <PersonAvatar name={contactName} size="md" />
         ) : (
-          <div className="w-10 h-10 rounded-full bg-amber-50 text-amber-700 flex items-center justify-center shrink-0 border border-amber-200">
-            <ClockIcon className="w-5 h-5" />
+          <div className="w-9 h-9 rounded-full bg-white text-[#0F172A] flex items-center justify-center shrink-0 border border-[#E2E8F0]">
+            <ClockIcon className="w-4 h-4" />
           </div>
         )}
 
@@ -106,20 +103,20 @@ export default function ReminderCard({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Task description"
-                className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1 focus:ring-1 focus:ring-indigo-500 font-bold"
+                className="w-full text-[13px] border border-[#E2E8F0] bg-white rounded-lg px-2.5 py-1.5 focus:border-[#0F2A4A] focus:outline-none font-medium"
               />
               <input
                 type="text"
                 value={dueDateText}
                 onChange={(e) => setDueDateText(e.target.value)}
-                placeholder="e.g. Next Tuesday, Tomorrow at 3pm"
-                className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-1"
+                placeholder="e.g. Tomorrow at 3pm"
+                className="w-full text-[12px] border border-[#E2E8F0] bg-white rounded-lg px-2.5 py-1.5 focus:border-[#0F2A4A] focus:outline-none"
               />
             </div>
           ) : (
             <div>
-              <h4 className="text-sm font-bold text-slate-900 truncate">{title}</h4>
-              <p className="text-xs text-slate-500 truncate">
+              <h4 className="text-[13.5px] font-semibold text-[#0F172A] truncate">{title}</h4>
+              <p className="text-[12px] text-[#475569] truncate">
                 {contactName ? `For ${contactName}` : 'Personal follow-up'}
               </p>
             </div>
@@ -127,28 +124,25 @@ export default function ReminderCard({
         </div>
       </div>
 
-      {/* Due Time Display & Quick Adjust */}
-      <div className="flex items-center space-x-2 text-xs text-slate-700 bg-slate-50 p-2 rounded-xl border border-slate-100 mb-3">
-        <CalendarIcon className="w-4 h-4 text-slate-400 shrink-0" />
-        <span className="font-medium text-slate-800 truncate">Due: {dueDateText || 'Scheduled soon'}</span>
+      <div className="flex items-center gap-2 text-[12px] text-[#475569] bg-white px-3 py-2 rounded-lg border border-[#E2E8F0]">
+        <CalendarIcon className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
+        <span className="truncate">Due: {dueDateText || 'Scheduled'}</span>
       </div>
 
-      {/* Error */}
       {errorMsg && (
-        <div className="mb-2 p-2 rounded-lg bg-rose-50 text-rose-700 text-xs flex items-center space-x-1.5">
+        <div className="p-2 rounded-lg bg-[#FEF2F2] text-[#DC2626] text-[12px] flex items-center gap-1.5">
           <AlertCircleIcon className="w-3.5 h-3.5 shrink-0" />
           <span>{errorMsg}</span>
         </div>
       )}
 
-      {/* Actions */}
-      <div className="flex items-center justify-end space-x-2 pt-2 border-t border-slate-100">
+      <div className="flex items-center justify-end gap-2 pt-1">
         {onDismiss && (
           <button
             type="button"
             onClick={onDismiss}
             disabled={committing}
-            className="px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-800 transition"
+            className="px-3 py-1.5 rounded-lg text-[12px] font-medium text-[#475569] hover:text-[#0F2A4A] transition"
           >
             Cancel
           </button>
@@ -158,16 +152,10 @@ export default function ReminderCard({
           type="button"
           onClick={handleConfirm}
           disabled={committing || !title.trim()}
-          className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-2xs disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#0F2A4A] hover:bg-[#0A1E36] text-white text-[12px] font-medium transition disabled:opacity-50"
         >
-          {committing ? (
-            <span>Saving...</span>
-          ) : (
-            <>
-              <CheckIcon className="w-3.5 h-3.5" />
-              <span>Confirm Reminder</span>
-            </>
-          )}
+          <CheckIcon className="w-3.5 h-3.5" />
+          <span>{committing ? 'Saving...' : 'Confirm'}</span>
         </button>
       </div>
     </div>

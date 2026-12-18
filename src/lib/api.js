@@ -108,7 +108,32 @@ export async function getValidFirebaseToken(forceRefresh = false) {
 }
 
 const signedImageUrlCache = new Map();
+const inFlightImageRequests = new Map();
+const inFlightGetRequests = new Map();
 const SIGNED_CACHE_TTL_MS = 10 * 60 * 1000;
+const MAX_IMAGE_CACHE_SIZE = 150;
+
+function revokeIfBlobUrl(url) {
+  if (typeof url === 'string' && url.startsWith('blob:') && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function setBoundedImageCache(key, url) {
+  if (signedImageUrlCache.size >= MAX_IMAGE_CACHE_SIZE) {
+    const oldestKey = signedImageUrlCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldest = signedImageUrlCache.get(oldestKey);
+      revokeIfBlobUrl(oldest?.url);
+      signedImageUrlCache.delete(oldestKey);
+    }
+  }
+  signedImageUrlCache.set(key, { url, expiresAt: Date.now() + SIGNED_CACHE_TTL_MS });
+}
 
 export async function fetchAuthorizedImageSrc(pathOrUrl) {
   const resolved = getImageUrl(pathOrUrl);
@@ -123,36 +148,55 @@ export async function fetchAuthorizedImageSrc(pathOrUrl) {
   if (cached && cached.expiresAt > Date.now()) {
     return cached.url;
   }
-
-  const separator = resolved.includes('?') ? '&' : '?';
-  const signedEndpoint = `${resolved}${separator}signed=true`;
-
-  const token = await getValidFirebaseToken(false);
-  const headers = token ? { Authorization: `Bearer ${token}` } : {};
-  const res = await fetch(signedEndpoint, {
-    headers,
-    cache: 'no-store'
-  });
-  if (!res.ok) {
-    return '';
+  if (cached) {
+    revokeIfBlobUrl(cached.url);
+    signedImageUrlCache.delete(pathOrUrl);
   }
 
-  const contentType = res.headers.get('content-type') || '';
-  if (contentType.includes('application/json')) {
-    const data = await res.json();
-    if (data?.url) {
-      signedImageUrlCache.set(pathOrUrl, { url: data.url, expiresAt: Date.now() + SIGNED_CACHE_TTL_MS });
-      return data.url;
+  const pending = inFlightImageRequests.get(pathOrUrl);
+  if (pending) return pending;
+
+  const requestPromise = (async () => {
+    const separator = resolved.includes('?') ? '&' : '?';
+    const signedEndpoint = `${resolved}${separator}signed=true`;
+
+    const token = await getValidFirebaseToken(false);
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const res = await fetch(signedEndpoint, {
+      headers,
+      cache: 'no-store'
+    });
+    if (!res.ok) {
+      return '';
     }
-  }
 
-  const blob = await res.blob();
-  return URL.createObjectURL(blob);
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const data = await res.json();
+      if (data?.url) {
+        setBoundedImageCache(pathOrUrl, data.url);
+        return data.url;
+      }
+    }
+
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    setBoundedImageCache(pathOrUrl, objUrl);
+    return objUrl;
+  })().finally(() => {
+    inFlightImageRequests.delete(pathOrUrl);
+  });
+
+  inFlightImageRequests.set(pathOrUrl, requestPromise);
+  return requestPromise;
 }
 
 let isRedirectingToLogin = false;
 
 async function handleUnauthorizedSession(skipRedirect = false) {
+  for (const entry of signedImageUrlCache.values()) {
+    revokeIfBlobUrl(entry?.url);
+  }
   signedImageUrlCache.clear();
   if (typeof window === 'undefined') {
     const err = new Error('Unauthorized');
@@ -235,6 +279,9 @@ async function executeAuthenticatedFetch(url, options = {}, { retried = false } 
       cache: fetchRest.cache || 'no-store'
     });
   } catch (networkErr) {
+    if (networkErr?.name === 'AbortError') {
+      throw networkErr;
+    }
     console.error('[AuthDiag] Network failure calling API:', { url, method });
     const err = new Error('Unable to reach Dossier backend service. Please verify connectivity.');
     err.cause = networkErr;
@@ -267,84 +314,46 @@ async function executeAuthenticatedFetch(url, options = {}, { retried = false } 
 
 export async function apiFetch(endpoint, options = {}) {
   const url = resolveApiUrl(endpoint);
-  const response = await executeAuthenticatedFetch(url, options);
+  const method = String(options.method || 'GET').toUpperCase();
+  const canCoalesce =
+    method === 'GET' &&
+    !options.signal &&
+    !options.headers &&
+    !options.skipRefresh &&
+    !options.skipAuthRedirect;
 
-  if (!response.ok) {
-    const { err } = await parseErrorResponse(response);
-    throw err;
+  if (canCoalesce && inFlightGetRequests.has(url)) {
+    return inFlightGetRequests.get(url);
   }
 
-  if (response.status === 204) return {};
+  const exec = (async () => {
+    const response = await executeAuthenticatedFetch(url, options);
 
-  const text = await response.text();
-  if (!text) return {};
-  try {
-    return JSON.parse(text);
-  } catch {
-    return {};
-  }
-}
-
-export async function apiStreamFetch(endpoint, options = {}, onProgress = null) {
-  const url = resolveApiUrl(endpoint);
-  const response = await executeAuthenticatedFetch(url, {
-    ...options,
-    headers: {
-      Accept: 'text/event-stream, application/json',
-      ...(options.headers || {})
+    if (!response.ok) {
+      const { err } = await parseErrorResponse(response);
+      throw err;
     }
-  });
 
-  if (!response.ok) {
-    const { err } = await parseErrorResponse(response);
-    throw err;
-  }
+    if (response.status === 204) return {};
 
-  const contentType = response.headers.get('content-type') || '';
-  if (!contentType.includes('text/event-stream') || !response.body) {
-    return response.json().catch(() => ({}));
-  }
+    const text = await response.text();
+    if (!text) return {};
+    try {
+      return JSON.parse(text);
+    } catch {
+      return {};
+    }
+  })();
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let finalResult = null;
-  let streamError = null;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (trimmed.startsWith('data:')) {
-        const jsonStr = trimmed.slice(5).trim();
-        if (!jsonStr) continue;
-        try {
-          const evt = JSON.parse(jsonStr);
-          if (evt.stage === 'ERROR') {
-            streamError = new Error(evt.message || 'Analysis failed');
-          }
-          if (onProgress && typeof onProgress === 'function') {
-            onProgress(evt);
-          }
-          if (evt.data) {
-            finalResult = evt.data;
-          }
-        } catch {
-          // ignore partial SSE chunk parse failure
-        }
-      }
+  if (canCoalesce) {
+    inFlightGetRequests.set(url, exec);
+    try {
+      return await exec;
+    } finally {
+      inFlightGetRequests.delete(url);
     }
   }
-
-  if (streamError) throw streamError;
-  if (!finalResult) throw new Error('Incomplete response received from server');
-  return finalResult;
+  return exec;
 }
 
 export async function apiUploadFile(file) {
@@ -371,5 +380,9 @@ export function resetUnauthorizedRedirectFlag() {
 }
 
 export function resetSignedUrlCache() {
+  for (const entry of signedImageUrlCache.values()) {
+    revokeIfBlobUrl(entry?.url);
+  }
   signedImageUrlCache.clear();
+  inFlightImageRequests.clear();
 }
