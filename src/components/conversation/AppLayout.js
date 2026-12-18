@@ -45,7 +45,7 @@ export default function AppLayout({
   const isFullPageTab = activeTab === 'me' || activeTab === 'todos';
 
   return (
-    <div className={`flex flex-col md:flex-row h-[100dvh] w-screen overflow-hidden bg-[#F8FAFC] font-sans text-[#0F172A] ${className}`}>
+    <div className={`flex flex-col md:flex-row h-[100dvh] w-full overflow-hidden bg-[#F8FAFC] font-sans text-[#0F172A] ${className}`}>
       {/* Desktop & Tablet Primary Navigation Rail (~76px) */}
       <aside className="hidden md:flex flex-col items-center w-[76px] bg-white border-r border-[#E2E8F0] shrink-0 z-30 select-none">
         {/* Top Brand Mark */}
@@ -170,13 +170,13 @@ export default function AppLayout({
         )}
 
         <main
-          className={`flex-1 flex flex-col h-full min-w-0 bg-[#F8FAFC] overflow-hidden relative ${
+          className={`flex-1 flex flex-col min-h-0 h-full min-w-0 bg-[#F8FAFC] overflow-hidden relative ${
             activeTab === 'people' || (activeTab === 'chat' && !isMobileThreadOpen)
               ? 'hidden md:flex'
               : 'flex'
           }`}
         >
-          <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden">
+          <div className="flex-1 flex flex-col min-h-0 h-full min-w-0 overflow-hidden">
             {rightPaneContent}
           </div>
         </main>

@@ -459,7 +459,7 @@ function DashboardContent() {
     );
   } else {
     rightPane = (
-      <div className="flex flex-col h-full overflow-hidden relative">
+      <div className="flex flex-col flex-1 min-h-0 h-full overflow-hidden relative">
         <ConversationHeader
           activePerson={activePerson}
           onBackToGlobal={handleNewConversation}

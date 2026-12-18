@@ -48,7 +48,7 @@ export default function ChatThread({
   }, [messages, loading]);
 
   return (
-    <div className={`flex-1 overflow-y-auto px-3 py-5 sm:px-6 sm:py-7 scrollbar-thin ${className}`}>
+    <div className={`flex-1 min-h-0 overflow-y-auto px-3 py-5 sm:px-6 sm:py-7 scrollbar-thin ${className}`}>
       {loadingThread ? (
         <div className="max-w-3xl mx-auto w-full space-y-4 py-4">
           {[1, 2, 3].map((i) => (

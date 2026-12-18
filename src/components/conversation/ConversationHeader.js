@@ -20,8 +20,8 @@ export default function ConversationHeader({
     : 'Global Dossier Assistant';
 
   return (
-    <header className={`h-16 px-3 sm:px-6 bg-white border-b border-[#E2E8F0] flex items-center justify-between shrink-0 ${className}`}>
-      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+    <header className={`h-16 px-3 sm:px-6 bg-white border-b border-[#E2E8F0] flex items-center justify-between gap-2 shrink-0 ${className}`}>
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
         {onBackToList && (
           <button
             type="button"
